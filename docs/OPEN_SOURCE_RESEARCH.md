@@ -1,0 +1,86 @@
+# MERIDIAN — Open-Source Research Record
+
+**Method.** Three parallel research passes (2026-12-30) shallow-cloned 18 repositories into `/tmp/research/` and read actual source files (paths cited per project), plus npm registry checks and `.d.ts`/binding inspection for libraries. Nothing below is based on READMEs alone. Benchmark scripts live in `scripts/physics-benchmark.ts` + `scripts/jolt-probe.ts`; raw numbers in `scripts/results/physics-benchmark.json`. **Limitation to keep in mind:** findings reflect specific commit dates; re-verify before depending on fast-moving projects.
+
+## DECISION 1 — Physics backend: **Rapier 3D** (`@dimforge/rapier3d-compat` 0.21.0, Apache-2.0)
+
+Measured comparison (identical scripted scenario: 0-8s launch → coast → 42→0 m/s braking → 14s slalom over bump strip; raycast vehicle, 1300 kg, RWD, dt=1/60, 30s, avg of 3 runs):
+
+| Metric | Rapier | Jolt (npm 1.1.2) |
+|---|---|---|
+| steps/sec (active vehicle) | **22,437** | 43,785 (idle-world) |
+| Integration effort to first moving car | ~1 setup block | 4 undocumented pitfalls (below) |
+| Top speed under my tuning | 150.7 km/h | 33.8 km/h (default transmission misbehaves at standstill) |
+| Stability under naive tuning | rolled onto roof in slalom (no stability assist) | nose-dived (90° pitch), 27 m spin-out |
+| NaN detected | no | no |
+
+Both engines flipped under deliberately naive tuning — a genuine finding that high-grip raycast vehicles need stability assists (we port icurtis1's MIT formulas, below).
+
+**Jolt pitfalls hit in practice (npm 1.1.2, all documented for future maintainers):**
+1. `BodyCreationSettings` takes **`EMotionType_*`**, not `EBodyType_*` (wrong name silently resolves to `undefined` → cryptic `_bind_3` ReferenceError).
+2. `BodyInterface.CreateBody` does **not** add the body to the world — you must `AddBody(body.GetID(), EActivation_Activate)`.
+3. `VehicleConstraintSettings.mController` **must** be assigned a `WheeledVehicleControllerSettings` or the constraint constructor crashes (`null function or function signature mismatch`).
+4. **`physicsSystem.AddStepListener(new Jolt.VehicleConstraintStepListener(constraint))` is required** — without it the controller never updates (engine frozen at exactly idle RPM = 104.72 rad/s, throttle silently ignored). This one is nearly undebuggable without the probe script; the official examples' build appears to auto-register, the npm build does not.
+
+**Why Rapier despite Jolt's richer built-in vehicle model:**
+- Our spec requires custom drivetrain behavior anyway (rotary engine profile, turbo spool/lag, per-wheel surface grip, drift scoring, mechanical damage) — most of Jolt's engine/transmission magic would be bypassed. `src/sim/engine.ts` (ported, unit-testable) drives per-wheel forces directly.
+- Rapier exposes runtime-settable `frictionSlip` + `sideFrictionStiffness` per wheel per frame = the exact hook our surface × tire-compound × snow model needs; Jolt's equivalent (friction-circle override) is deeper plumbing.
+- Cleaner typed TS API; Jolt is emscripten-style with more heap plumbing.
+- Perf: both are far above need (22k steps/s ≈ 180× headroom at 120 Hz with one car; broadphase scales to our ~100 bodies).
+- Trade-off accepted: no built-in differential/anti-roll — we implement torque split in `sim/engine.ts` and roll-stiffness assist in the vehicle layer (icurtis1 formulas).
+
+## Vehicle physics implementations inspected
+
+| Repo | Commit | License | What I read | Verdict |
+|---|---|---|---|---|
+| seancope357/apex-drive | 2026-09 | **NONE — do not copy** | `src/game/Vehicle.tsx` (452 LOC): Rapier vehicle controller usage, wheel-ray interaction groups, wake-up workaround (controller impulses apply `wake_up=false`), speed-sensitive steering, drift handbrake (kill rear frictionSlip), stuck-recovery lift | Patterns noted; **no code reuse** (license) |
+| DJ-Laser/threejs-car | 2025-01 | MIT | `useVehicleController.tsx` (clean minimal Rapier vehicle hook, wheel-mesh sync via `wheelChassisConnectionPointCs`+`wheelSuspensionLength`), `Car.tsx` (joint-based alternative) | Reference for wheel mesh sync; light reuse OK |
+| manuelhintermayr/three-js-car-example | 2026-09 | MIT | `game/car.js` (402 LOC): constraint-chain suspension, **real Ackermann formula** (`inner = atan(wheelbase/(R−track/2))`), force-based motor suspension | Ackermann math adopted for our steering model |
+| Jaagrav/raycast-vehicle-engine | 2026-01 | **NONE — do not copy** | `src/world/car.js`: thin cannon-es RaycastVehicle GUI wrapper | Nothing to reuse |
+| icurtis1/raycast-vehicle | 2026-07 | MIT | `src/Vehicle.js` (1211 LOC) in full: **portable game-feel formulas** — anti-wheelie (`force *= clamp(frontLoad/(axleLoad*0.4), 0.35, 1)`), grip load cap (`min(1, gripLoadCap*staticLoad/load)`), landing grip fade-in (0.4→1 over 0.35 s), upright assist torque, pitch/roll inertia scaling ×3, airborne gravity scale | **Adopting formulas** into `physics/vehicle.ts` stability layer |
+| dimforge/rapier.js | 2026-07 | Apache-2.0 | `src.ts/control/ray_cast_vehicle_controller.ts` (519 LOC): full `DynamicRayCastVehicleController` API; confirmed suspension/friction math lives in the Rust crate (not re-verified there) | Backend as decided |
+| jrouwe/JoltPhysics.js | 2026-12 | MIT | `JoltJS.idl` vehicle section (lines 3481-3830): full vehicle stack exposure incl. `OnTireMaxImpulseCallback` (custom friction-circle hook), engine/transmission/differential settings, motorcycle/tank | Evaluated; recorded decision above |
+| jrouwe/JoltPhysics (C++) | 2026-12 | MIT | `Wheel.cpp`, `VehicleConstraint.cpp` (200-630), `WheeledVehicleController.cpp` (871), `VehicleEngine.cpp`, `VehicleDifferential.cpp`: **best documented algorithms** — impulse-solved suspension (`k' = k/cos(alpha)` clamp [0.1,1]), slip ratio `|ωr−v|/max(1e-3,|v|)`, slip angle `acos(|v_long|/|v|)`, default curves peak 1.2 @ 6%/3°, LSD `alpha = min((ωmax/ωmin−1)/(LSR−1), 1)`, clutch+drivetrain as implicit-Euler (N+1)×(N+1) linear system, brake lock conversion `brake_torque_to_lock = |ω|·I/dt` | **Formula source of truth** for our own drivetrain/tire math in `sim/` |
+
+## World / terrain / water / atmosphere / snow inspected
+
+| Repo | Commit | License | Verdict |
+|---|---|---|---|
+| ZyFou/ProceduralTerrains | 2026-12 (npm `procedural-terrains@2.1.0`, MIT, peer three ~0.185.1) | MIT | Production streaming: CDLOD geomorph (`LodMorph.js` band math), one InstancedMesh per LOD (`InfiniteTerrainBatches.js`), merge quadtree, GPU height clipmap, 20-Gerstner water + planar reflection pass, worker-threaded. **Adopted as reference** for our chunk LOD/geomorph; not adopted wholesale (single-author API churn risk; our roads/biomes are designed splines, not pure noise). Modules portable under MIT if needed. |
+| jsquared71/procedural-planet | 2025-12 | ISC claim, **no LICENSE file** | Single icosahedron, CPU displacement, 4-Gerstner ocean. Reference only; no reuse (license anchor missing). |
+| new-tonAA/PCG | 2026-10 | MIT | `js/terrain.js`: snow = time-ramped albedo mask (`uSnowT`) — cosmetic only. GPU snow particle weather class worth lifting as pattern. |
+| RobertoLovece/Mountain | 2021-11 | **NONE** | Vertex-shader fBm + analytic normals via neighbor re-sampling — good pattern, no license → patterns only. |
+| achrefelouafi/WaterThreeJS | 2026-07 | MIT | `Ocean.js` (579 LOC) + `common.js` (337): dispersive Gerstner (phase speed √(g/k)), **SSR** with sky fallback, Schlick Fresnel, Beer-Lambert depth absorption, crest/shore/contact foam (per-body foam uniforms — natural tire-wake hook), caustics. **Highest-quality reusable water**; adopt shader techniques into our lake/ocean material. |
+| takram-design-engineering/three-geospatial | 2026-05 (npm @takram/three-atmosphere 0.19.1, three-clouds 0.7.6, MIT) | MIT | Bruneton precomputed scattering (transmittance 256×64, irradiance 64×16, 3D 256×128×32), Beer shadow map clouds (3×512², 500-ray budget). Planet-scale + requires pmndrs postprocessing composer; **deferred** — game-world sky uses three's Preetham `Sky.js` initially; takram remains the upgrade path. |
+| FarazzShaikh/three-volumetric-clouds | 2024-09 | **NONE** | Nubis-style envelope + Perlin-Worley 3D, adaptive raymarch. Author self-describes as not production-ready. Concept reference only. |
+| achrefelouafi/SnowSystemThreeJS | 2026-06 | MIT | 30k-flake instanced snowfall with camera wrapping + figure-eight flutter — **adopting the particle approach**; accumulation there is a static mask only. |
+| rsamwilson2323-cloud/rpg-car-game | 2026-09 | MIT | Single 121 KB index.html: **staged Rapier heightfield-collider swap** (remove collider → remove body → recreate, 3 frames, avoids spikes), row-budgeted geometry recompute, cell-keyed prop streaming, fixed 1/60. **Adopting the staged swap + cell streaming patterns.** No persistence (grep-verified: zero storage API usage). |
+
+**Key negative result:** *no* inspected project implements true snow accumulation state, terrain deformation, or persistent tire tracks (closest: cosmetic time-ramped masks). MERIDIAN's `sim/snow.ts` world-space compaction field + GPU displacement is genuinely novel-to-ours and is ours to build.
+
+## Library ecosystem (npm-verified)
+
+| Library | Version | License | Decision |
+|---|---|---|---|
+| three | 0.171.0 pinned (latest 0.188.0) | MIT | WebGL2-only renderer in current versions; WebGPURenderer in-tree with WebGL fallback. Pinned 0.171 for postprocessing compat. |
+| postprocessing (vanruesc) | 6.39.6 | Zlib | Composer + SSAO/DoF/Bloom/SMAA/ToneMapping. **No SSR, no TAA** in the library (verified by grep of src/effects). SSR hand-rolled or adapted from WaterThreeJS. peer three ≥0.168 <0.188. |
+| three-mesh-bvh | 0.10.1 | MIT | `computeBoundsTree/raycastFirst/shapecast/refit`, workers, GPU BVH shaders. Adopted for world queries/picking. |
+| simplex-noise | 4.0.3 | MIT | `createNoise2D/3D/4D` + seeded PRNG. (Our `sim/math.ts` also has deterministic value-noise/fbm for worldgen.) |
+| idb vs Dexie | idb 8.0.4 ISC / Dexie 4.4.7 Apache-2.0 | — | **idb** (82 KB vs 3.2 MB; saves are simple stores). |
+| @gltf-transform/cli | 4.5.1 | MIT | Asset pipeline (Draco/KTX2/meshopt). **Beware:** npm package `gltf-transform` alone is a 0.0.1 placeholder. |
+| meshoptimizer | 1.3.0 | MIT | `simplifier` for runtime LOD; `EXT_meshopt_compression` decoder. |
+| three examples (r188) | — | MIT | `Sky.js` (Preetham) adopted; `Water.js` (planar reflection, half-float RT) adopted for close-range water; `csm/CSM.js` (per-cascade lights + shader injection, practical/log split schemes) adopted for cascaded shadows; `EffectComposer` + `OutputPass` (HDR linear chain → tonemap at end) as post baseline. |
+| IK libraries | three-ik 0.1.0 (2018, stale); three-zoo 0.18.0 (2026-12, new, unproven); closed-chain-ik 0.0.3 | MIT | **Honest finding: no mature maintained IK lib.** Plan: hand-roll FABRIK/two-bone (small, well-understood) for foot placement; revisit three-zoo later. |
+| KTX2/Basis | in three + @gltf-transform/extensions | MIT | `KTX2Loader` + CLI encoding when we ship real textures. |
+| @dimforge/rapier3d-compat | 0.21.0 | Apache-2.0 | **SELECTED.** WASM 3.08 MB + 4.3 MB glue; `init()` promise; `DynamicRayCastVehicleController` verified in `.d.ts`. |
+
+## Reuse ledger (what actually gets used where)
+
+- `physics/vehicle.ts`: Rapier controller + icurtis1 stability formulas (anti-wheelie, grip load cap, landing fade) + manuelhintermayr Ackermann + Jolt C++ tire formula tables (slip definitions, curve shapes) as our reference when writing the sim layer.
+- `sim/engine.ts` (done): drivetrain per Jolt C++ algorithmic understanding, our own curves.
+- `world/terrain.ts`: own chunked LOD with ProceduralTerrains' geomorph idea + rpg-car-game staged collider swap for physics sync.
+- `render/water.ts`: three `Water.js` for lakes close-up; WaterThreeJS shader techniques (dispersion, foam layers, SSR) for the ocean as quality rises.
+- `render/sky.ts`: three `Sky.js` + `CSM.js` + `OutputPass`; takram deferred.
+- `render/snowfall.ts`: SnowSystemThreeJS-style instanced flakes.
+- Saves: idb; own migrations/backups/checksum (no repo had any persistence — all ours).
+- **Not reusable (license)**: apex-drive, Jaagrav/raycast-vehicle-engine, FarazzShaikh/three-volumetric-clouds, RobertoLovece/Mountain, jsquared71/procedural-planet.

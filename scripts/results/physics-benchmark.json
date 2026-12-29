@@ -1,0 +1,80 @@
+[
+  {
+    "engine": "rapier",
+    "stepsPerSec": 9101.76409380359,
+    "topSpeedKmh": 150.7060958862305,
+    "brakeDistanceM": 0,
+    "maxAbsRollDeg": 179.99999998137585,
+    "maxAbsPitchDeg": 16.994096717640325,
+    "contactDrops": 1310,
+    "nanDetected": false,
+    "lateralDriftM": 1.3172863721847534,
+    "finalSpeedKmh": 0.0000028520168370960166,
+    "suspensionTravelCv": 0.11565778175027937
+  },
+  {
+    "engine": "rapier",
+    "stepsPerSec": 22486.94548488555,
+    "topSpeedKmh": 150.7060958862305,
+    "brakeDistanceM": 0,
+    "maxAbsRollDeg": 179.99999998137585,
+    "maxAbsPitchDeg": 16.994096717640325,
+    "contactDrops": 1310,
+    "nanDetected": false,
+    "lateralDriftM": 1.3172863721847534,
+    "finalSpeedKmh": 0.0000028520168370960166,
+    "suspensionTravelCv": 0.11565778175027937
+  },
+  {
+    "engine": "rapier",
+    "stepsPerSec": 35721.057122614075,
+    "topSpeedKmh": 150.7060958862305,
+    "brakeDistanceM": 0,
+    "maxAbsRollDeg": 179.99999998137585,
+    "maxAbsPitchDeg": 16.994096717640325,
+    "contactDrops": 1310,
+    "nanDetected": false,
+    "lateralDriftM": 1.3172863721847534,
+    "finalSpeedKmh": 0.0000028520168370960166,
+    "suspensionTravelCv": 0.11565778175027937
+  },
+  {
+    "engine": "jolt",
+    "stepsPerSec": 30519.68668150543,
+    "topSpeedKmh": 33.78988053133501,
+    "brakeDistanceM": 0,
+    "maxAbsRollDeg": 179.99993205033076,
+    "maxAbsPitchDeg": 89.95209212916612,
+    "contactDrops": 475,
+    "nanDetected": false,
+    "lateralDriftM": 27.182987213134766,
+    "finalSpeedKmh": 0,
+    "suspensionTravelCv": 0
+  },
+  {
+    "engine": "jolt",
+    "stepsPerSec": 52704.36645135188,
+    "topSpeedKmh": 33.78988053133501,
+    "brakeDistanceM": 0,
+    "maxAbsRollDeg": 179.99993205033076,
+    "maxAbsPitchDeg": 89.95209212916612,
+    "contactDrops": 475,
+    "nanDetected": false,
+    "lateralDriftM": 27.182987213134766,
+    "finalSpeedKmh": 0,
+    "suspensionTravelCv": 0
+  },
+  {
+    "engine": "jolt",
+    "stepsPerSec": 48130.30863934751,
+    "topSpeedKmh": 33.78988053133501,
+    "brakeDistanceM": 0,
+    "maxAbsRollDeg": 179.99993205033076,
+    "maxAbsPitchDeg": 89.95209212916612,
+    "contactDrops": 475,
+    "nanDetected": false,
+    "lateralDriftM": 27.182987213134766,
+    "finalSpeedKmh": 0,
+    "suspensionTravelCv": 0
+  }
+]
