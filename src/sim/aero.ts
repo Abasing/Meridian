@@ -126,29 +126,30 @@ export function computeAero(cfg: AircraftConfig, st: AeroState): AeroResult {
   // weight component helps force balance (caller adds gravity separately)
   const force = { x: thrust - drag * Math.sign(vx || 1), y: lift + side * 0, z: side };
 
-  // control moments scale with dynamic pressure
-  const qn = q * cfg.wingArea * cfg.chord;
-  const authority = clamp(v / 25, 0, 1.6);
+  // Control moments: coefficients are N·m at full input at cruise (40 m/s),
+  // scaling with (V/40)². Calibrated against body inertia for ~2 rad/s²
+  // authority at cruise — the previous dynamic-pressure formula overshot 10^4x.
+  const vNorm = clamp((v * v) / 1600, 0, 3);
+  const pitchA = cfg.pitchAuthority * vNorm;
+  const rollA = cfg.rollAuthority * vNorm;
+  const yawA = cfg.yawAuthority * vNorm;
   const torque = {
-    pitch: st.elevator * cfg.pitchAuthority * qn * authority,
-    roll: st.aileron * cfg.rollAuthority * qn * authority,
-    yaw: st.rudder * cfg.yawAuthority * qn * authority,
+    pitch: st.elevator * pitchA,
+    roll: st.aileron * rollA,
+    yaw: st.rudder * yawA,
   };
-
-  // natural stability: weathervane + pitch damping toward trim
-  const pitchStability = -aoa * cfg.pitchAuthority * 0.45 * qn * authority;
-  torque.pitch += pitchStability;
-  // yaw weathervane opposes slip
-  torque.yaw += -slip * cfg.yawAuthority * 0.6 * qn * authority;
+  // natural stability: pitch restores toward trim AoA, yaw weathervanes slip
+  torque.pitch += -aoa * pitchA * 0.9;
+  torque.yaw += -slip * yawA * 1.2;
   // stall buffet shake
   if (stallProgress > 0) {
-    torque.pitch += (Math.random() - 0.5) * stallProgress * qn * 0.05;
-    torque.roll += (Math.random() - 0.5) * stallProgress * qn * 0.06;
+    torque.pitch += (Math.random() - 0.5) * stallProgress * pitchA * 0.08;
+    torque.roll += (Math.random() - 0.5) * stallProgress * rollA * 0.1;
   }
   // angular damping
-  torque.pitch -= st.rates.pitch * cfg.pitchAuthority * 0.35 * qn * authority;
-  torque.roll -= st.rates.roll * cfg.rollAuthority * 0.5 * qn * authority;
-  torque.yaw -= st.rates.yaw * cfg.yawAuthority * 0.6 * qn * authority;
+  torque.pitch -= st.rates.pitch * pitchA * 0.8;
+  torque.roll -= st.rates.roll * rollA * 1.0;
+  torque.yaw -= st.rates.yaw * yawA * 1.0;
 
   const gLoad = v > 2 ? lift / (cfg.massKg * G) : 0;
   return {

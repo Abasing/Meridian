@@ -7,13 +7,16 @@ import type { Profile } from '../sim/progression';
 import { LICENSE_REQS, levelOf, reputationTier, sellValue, repairCost, type LicenseId } from '../sim/progression';
 import { upgradeCost } from '../sim/vehicleCatalog';
 import { VEHICLE_ECONOMY, VEHICLE_SPECS, UPGRADE_KEYS, MAX_UPGRADE_LEVEL, applyUpgrades } from '../sim/vehicleCatalog';
+import { AIRCRAFT, AIRCRAFT_ECONOMY } from '../sim/aircraftCatalog';
 import { EVENTS, DISCOVERIES, AIRFIELDS, ROADS, type EventDef } from '../sim/worldgen';
 import { tireName } from '../sim/surface';
 
-export type UIScreen = 'none' | 'menu' | 'garage' | 'events' | 'map' | 'journal' | 'results' | 'licenses';
+export type UIScreen = 'none' | 'menu' | 'garage' | 'hangar' | 'events' | 'map' | 'journal' | 'results' | 'licenses';
 
 export interface UICallbacks {
   onResume(): void;
+  onBuyAircraft(id: string): void;
+  onFly(id: string): void;
   onBuyVehicle(id: string): void;
   onSellVehicle(index: number): void;
   onRepairVehicle(index: number): void;
@@ -136,6 +139,7 @@ export class UI {
     const items: Array<[string, string, () => void]> = [
       ['Resume', 'Back to Vantara', () => this.cb.onResume()],
       ['Garage', 'Vehicles · upgrades · repairs', () => { this.renderGarage(profile); }],
+      ['Hangar', 'Aircraft · flight', () => { this.renderHangar(profile); }],
       ['Events', 'Races · rallies · challenges', () => { this.renderEvents(profile); }],
       ['Licenses', 'Certifications', () => { this.renderLicenses(profile); }],
       ['Map', 'World of Vantara', () => { this.renderMap(profile); }],
@@ -206,6 +210,28 @@ export class UI {
         <div class="d">${eco.blurb} · ${vspec?.drivetrain.toUpperCase() ?? ''} · ${vspec ? tireName(vspec.defaultTires) : ''}</div></div>`);
       this.btn(r, owned ? 'OWNED' : 'BUY', () => this.cb.onBuyVehicle(id), owned || !canBuySimple(profile, id));
     }
+  }
+
+  // ------------------------------------------------------------------ hangar
+
+  renderHangar(profile: Profile): void {
+    this.show('hangar');
+    const p = this.panel('HANGAR', `air licenses held: ${Object.entries(profile.licenses).filter(([k, v]) => k.startsWith('air') && v).map(([k]) => k.replace('air_', '')).join(', ') || 'none'}`);
+    const ownedIds = new Set(profile.aircraft.map((a) => a.id));
+    for (const [id, eco] of AIRCRAFT_ECONOMY) {
+      const spec = AIRCRAFT.get(id)!;
+      const owned = ownedIds.has(id);
+      const r = this.row(p, `
+        <div><div class="t">${spec.name} — ₡${eco.price.toLocaleString()} <span style="color:#8a8f98;font-size:11px">· ${spec.jet ? 'JET' : 'PROP'} · ${Math.round(spec.vneKmh)} km/h VNE</span></div>
+        <div class="d">${eco.blurb} · needs ${eco.licenseReq.replace('air_', '')}</div></div>`);
+      if (owned) this.btn(r, 'FLY', () => this.cb.onFly(id));
+      else this.btn(r, 'BUY', () => this.cb.onBuyAircraft(id), profile.credits < eco.price || !(profile.licenses as Record<string, boolean>)[eco.licenseReq]);
+    }
+    const d = document.createElement('div');
+    d.className = 'ui-sub';
+    d.textContent = 'fly: W/S throttle · arrows pitch · A/D roll · Q/E rudder · G gear · B brakes · X land back';
+    d.style.marginTop = '12px';
+    p.appendChild(d);
   }
 
   // ------------------------------------------------------------------ events

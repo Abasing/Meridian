@@ -7,10 +7,10 @@ import type { AircraftConfig } from './aero';
 export const SPARROW_152: AircraftConfig = {
   name: 'Sparrow 152', jet: false, massKg: 780,
   wingArea: 16.2, wingspan: 10.2, chord: 1.6,
-  CL0: 0.32, CLalpha: 5.0, alphaStall: 16 * Math.PI / 180,
+  CL0: 0.42, CLalpha: 5.0, alphaStall: 16 * Math.PI / 180,
   CD0: 0.032, oswald: 0.75,
-  pitchAuthority: 900, rollAuthority: 620, yawAuthority: 260,
-  maxThrustN: 3100, propVmax: 63, spoolS: 0.6, flapCL: 0.5, gearDrag: 0.012,
+  pitchAuthority: 2600, rollAuthority: 1500, yawAuthority: 650,
+  maxThrustN: 4600, propVmax: 95, spoolS: 0.6, flapCL: 0.5, gearDrag: 0.012,
   vneKmh: 280,
 };
 
@@ -19,8 +19,8 @@ export const KESTREL_SR: AircraftConfig = {
   wingArea: 15.8, wingspan: 11.4, chord: 1.4,
   CL0: 0.28, CLalpha: 5.2, alphaStall: 15 * Math.PI / 180,
   CD0: 0.026, oswald: 0.8,
-  pitchAuthority: 1150, rollAuthority: 980, yawAuthority: 300,
-  maxThrustN: 5200, propVmax: 92, spoolS: 0.55, flapCL: 0.45, gearDrag: 0.010,
+  pitchAuthority: 3800, rollAuthority: 2600, yawAuthority: 900,
+  maxThrustN: 6800, propVmax: 130, spoolS: 0.55, flapCL: 0.45, gearDrag: 0.010,
   vneKmh: 420,
 };
 
@@ -29,7 +29,7 @@ export const VANGUARD_T2: AircraftConfig = {
   wingArea: 24.5, wingspan: 11.0, chord: 2.2,
   CL0: 0.10, CLalpha: 4.4, alphaStall: 14 * Math.PI / 180,
   CD0: 0.024, oswald: 0.82,
-  pitchAuthority: 4200, rollAuthority: 5200, yawAuthority: 1300,
+  pitchAuthority: 22000, rollAuthority: 30000, yawAuthority: 8000,
   maxThrustN: 22000, propVmax: 0, spoolS: 2.2, flapCL: 0.35, gearDrag: 0.014,
   vneKmh: 950,
 };
@@ -39,7 +39,7 @@ export const ZENITH_FX: AircraftConfig = {
   wingArea: 27.8, wingspan: 10.6, chord: 2.6,
   CL0: 0.06, CLalpha: 4.2, alphaStall: 18 * Math.PI / 180,
   CD0: 0.021, oswald: 0.85,
-  pitchAuthority: 6400, rollAuthority: 8200, yawAuthority: 1700,
+  pitchAuthority: 34000, rollAuthority: 48000, yawAuthority: 12000,
   maxThrustN: 38000, propVmax: 0, spoolS: 1.9, flapCL: 0.3, gearDrag: 0.013,
   vneKmh: 1250,
 };

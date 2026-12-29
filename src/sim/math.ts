@@ -55,6 +55,8 @@ export const remap = (v: number, a0: number, a1: number, b0: number, b1: number)
   b0 + (b1 - b0) * ((v - a0) / (a1 - a0));
 export const degToRad = (d: number) => (d * Math.PI) / 180;
 export const radToDeg = (r: number) => (r * 180) / Math.PI;
+/** Body yaw angle (about +Y) that faces the body's +X along world (dx, dz). */
+export const yawFor = (dx: number, dz: number) => Math.atan2(-dz, dx);
 export const wrapAnglePi = (a: number) => {
   while (a > Math.PI) a -= 2 * Math.PI;
   while (a < -Math.PI) a += 2 * Math.PI;

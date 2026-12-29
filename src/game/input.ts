@@ -31,6 +31,28 @@ export class InputState {
     return s;
   }
   get handbrake(): boolean { return this.pressed('Space'); }
+  get brakes(): boolean { return this.pressed('KeyB'); }
+  // flight axes
+  get pitch(): number {
+    let p = 0;
+    if (this.pressed('ArrowUp')) p += 1;
+    if (this.pressed('ArrowDown')) p -= 1;
+    return p;
+  }
+  get roll(): number {
+    let r = 0;
+    if (this.pressed('KeyA')) r += 1;
+    if (this.pressed('KeyD')) r -= 1;
+    return r;
+  }
+  get rudder(): number {
+    let r = 0;
+    if (this.pressed('KeyQ')) r += 1;
+    if (this.pressed('KeyE')) r -= 1;
+    return r;
+  }
+  get throttleUp(): boolean { return this.pressed('KeyW'); }
+  get throttleDown(): boolean { return this.pressed('KeyS'); }
   get freeLook(): boolean { return this.pressed('KeyC'); }
   get resetHeld(): boolean { return this.pressed('KeyR'); }
 }
@@ -39,4 +61,6 @@ const ACTION_MAP: Record<string, string> = {
   'KeyC': 'camera',
   'KeyR': 'reset',
   'Escape': 'pause',
+  'KeyG': 'gear',
+  'KeyX': 'exit-vehicle',
 };

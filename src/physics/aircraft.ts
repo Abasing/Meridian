@@ -65,6 +65,17 @@ export class AircraftEntity {
     return out;
   }
 
+  /** Y component of the body's up axis (1 = upright, -1 = flipped). */
+  bodyUpY(): number {
+    return this.upVec().y;
+  }
+
+  /** Y component of the body's right axis — wing-bank proxy for autopilots. */
+  bodyUpVecZ(): number {
+    const q = this.body.rotation();
+    return 2 * (q.y * q.z - q.w * q.x);
+  }
+
   upVec(): { x: number; y: number; z: number } {
     const q = this.body.rotation();
     return {
@@ -125,6 +136,16 @@ export class AircraftEntity {
     const onGround = this.gearStep(world, input, dt);
     this.telemetry.onGround = onGround;
 
+    // dihedral effect: gentle roll self-righting toward wings-level (world frame)
+    {
+      const q2 = this.body.rotation();
+      const rightAxisY = 2 * (q2.y * q2.z - q2.w * q2.x);
+      const bank = Math.asin(clamp(rightAxisY, -1, 1));
+      const fwdV = this.forwardVec();
+      const restoring = bank * this.cfg.massKg * 4.5 * dt; // N·m·s impulse
+      this.body.applyTorqueImpulse({ x: fwdV.x * restoring, y: 0, z: fwdV.z * restoring }, true);
+    }
+
     // hard-landing / crash detection
     const vy = lv.y;
     if (onGround && vy < -6.5 && !this.crashDetected) {
@@ -170,7 +191,7 @@ export class AircraftEntity {
       anyContact = true;
       // spring force
       const springK = this.cfg.massKg * 9.81 / (gearLen * 0.4);
-      const forceY = springK * compression + (-this.body.linvel().y) * this.cfg.massKg * 1.6;
+      const forceY = springK * compression + (-this.body.linvel().y) * this.cfg.massKg * 3.0; // near-critical damping, no bounce
       this.body.applyImpulseAtPoint({ x: 0, y: Math.max(0, forceY) * dt, z: 0 }, origin, true);
       // rolling friction / brakes / nosewheel steering on ground
       const lv = this.body.linvel();

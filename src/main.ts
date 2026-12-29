@@ -11,8 +11,12 @@ import { createVehicleView, type VehicleView } from './render/vehicleMesh';
 import { InputState } from './game/input';
 import { CameraRig } from './game/camera';
 import { AudioSystem, engineAudioParams } from './audio/engine';
-import { buildWorldModel, WorldModel, DISCOVERIES, type EventDef } from './sim/worldgen';
+import { buildWorldModel, WorldModel, DISCOVERIES, AIRFIELDS, type EventDef } from './sim/worldgen';
 import { makeSurfaceState, SurfaceType } from './sim/surface';
+import { yawFor } from './sim/math';
+import { AIRCRAFT, AIRCRAFT_ECONOMY } from './sim/aircraftCatalog';
+import { AircraftEntity, type FlightInput } from './physics/aircraft';
+import { createAircraftView, type AircraftView } from './render/aircraftMesh';
 import { WeatherSystem } from './sim/weather';
 import { TerrainStreamer } from './world/terrain';
 import { RoadRenderer } from './world/roads';
@@ -69,6 +73,15 @@ class Game {
   private screen: UIScreen = 'none';
   private kmSinceLastWear = 0;
 
+  // aviation
+  private mode: 'drive' | 'fly' = 'drive';
+  private activeAircraftId: string | null = null;
+  private aircraft: AircraftEntity | null = null;
+  private aircraftView: AircraftView | null = null;
+  private aircraftThrottle = 0;
+  private aircraftGearDown = true;
+  private aircraftPropAngle = 0;
+
   // racing
   private race: RaceSession | null = null;
   private raceEvent: EventDef | null = null;
@@ -104,6 +117,8 @@ class Game {
       if (a === 'camera') this.camRig.mode = this.camRig.mode === 'chase' ? 'hood' : 'chase';
       if (a === 'reset') this.resetCar();
       if (a === 'pause') this.openMenu();
+      if (a === 'gear') this.aircraftGearDown = !this.aircraftGearDown;
+      if (a === 'exit-vehicle') this.exitFlyMode();
     };
 
     window.addEventListener('keydown', () => this.audio.ensure(), { once: true });
@@ -149,6 +164,19 @@ class Game {
         this.renderScreen();
       },
       onStartEvent: (e) => this.startEvent(e),
+      onBuyAircraft: (id) => {
+        const eco = AIRCRAFT_ECONOMY.get(id);
+        if (!eco || this.profile.credits < eco.price) return;
+        if (!(this.profile.licenses as Record<string, boolean>)[eco.licenseReq]) return;
+        if (this.profile.aircraft.some((a) => a.id === id)) return;
+        this.profile.credits -= eco.price;
+        this.profile.aircraft.push({ id, hours: 0, condition: 1 });
+        this.renderScreen();
+      },
+      onFly: (id) => {
+        if (!this.profile.aircraft.some((a) => a.id === id)) return;
+        this.enterFlyMode(id);
+      },
       onBuyLicense: (id) => {
         grantLicense(this.profile, id);
         this.renderScreen();
@@ -210,6 +238,44 @@ class Game {
     this.audio.setEngineProfile(engineAudioParams(spec.engine, spec.engine.peakTorqueNm));
   }
 
+  /** Take control of an owned aircraft at Meridian Intl. */
+  private enterFlyMode(id: string): void {
+    const cfg = AIRCRAFT.get(id);
+    if (!cfg) return;
+    this.mode = 'fly';
+    this.activeAircraftId = id;
+    const af = AIRFIELDS[0]; // Meridian Intl
+    const yaw = yawFor(Math.sin(af.heading), Math.cos(af.heading));
+    const elev = this.worldModel.terrainHeight(af.center.x, af.center.y);
+    const px = af.center.x - Math.sin(af.heading) * af.lengthM * 0.35;
+    const pz = af.center.y - Math.cos(af.heading) * af.lengthM * 0.35;
+    this.aircraft = new AircraftEntity(this.world, cfg, { x: px, y: elev + 2.55, z: pz, heading: yaw });
+    this.aircraftView = createAircraftView(cfg, 0xdfe3e8);
+    this.rc.scene.add(this.aircraftView.root);
+    this.resume();
+    this.flashToast(`${cfg.name} — Meridian Intl. Full throttle (W), rotate at speed (↑).`);
+  }
+
+  private exitFlyMode(): void {
+    if (this.mode !== 'fly' || !this.aircraft || !this.aircraftView) return;
+    const p = this.aircraft.position;
+    const h = this.worldModel.terrainHeight(p.x, p.z);
+    if (this.aircraft.telemetry.altitudeM - h > 4) {
+      this.flashToast('Land first (X only works on the ground).');
+      return;
+    }
+    this.profile.pos = { x: p.x, z: p.z };
+    this.rc.scene.remove(this.aircraftView.root);
+    this.aircraftView.dispose();
+    this.world.world.removeRigidBody(this.aircraft.body);
+    this.aircraft = null;
+    this.aircraftView = null;
+    this.activeAircraftId = null;
+    this.mode = 'drive';
+    this.spawnFromProfile({ x: p.x, y: h + 1.2, z: p.z, heading: 0 });
+    this.resume();
+  }
+
   private resetCar(): void {
     const p = this.car.position;
     const h = this.worldModel.terrainHeight(p.x, p.z);
@@ -224,11 +290,11 @@ class Game {
     this.raceEvent = event;
     const s0 = road.spline.length * 0.02;
     const p = road.spline.pointAt(s0);
-    const heading = road.spline.headingAt(s0);
+    const heading = yawFor(road.spline.tangentAt(s0).x, road.spline.tangentAt(s0).y);
     const spacing = road.spline.length / Math.max(1, road.spline.sampleCount - 1);
     const elev = road.elev[Math.min(road.elev.length - 1, Math.round(s0 / spacing))];
     this.race = new RaceSession({ event, route: road.spline, routeElev: road.elev });
-    this.spawnFromProfile({ x: p.x, y: elev + 1.1, z: p.y, heading: heading + Math.PI / 2 });
+    this.spawnFromProfile({ x: p.x, y: elev + 1.1, z: p.y, heading });
     this.resume();
     this.clearAiViews();
     const spec = rivalSpec(event.rewardTier);
@@ -336,7 +402,44 @@ class Game {
 
     const paused = this.screen !== 'none';
 
-    if (!paused) {
+    if (!paused && this.mode === 'fly' && this.aircraft) {
+      this.accumulator += frameDt;
+      let steps = 0;
+      // throttle ramps with W/S held
+      if (this.input.throttleUp) this.aircraftThrottle = Math.min(1, this.aircraftThrottle + frameDt * 0.6);
+      if (this.input.throttleDown) this.aircraftThrottle = Math.max(0, this.aircraftThrottle - frameDt * 0.6);
+      const flightInput: FlightInput = {
+        throttle: this.aircraftThrottle,
+        elevator: this.input.pitch,
+        aileron: this.input.roll,
+        rudder: this.input.rudder,
+        flaps: 0,
+        gearDown: this.aircraftGearDown,
+        brake: this.input.brakes ? 1 : 0,
+      };
+      const ap = this.aircraft.position;
+      const wind = this.weather.gustWind(this.profile.playtimeS, ap.y);
+      while (this.accumulator >= DT && steps < MAX_SUBSTEPS) {
+        const agl = this.aircraft.position.y - this.worldModel.terrainHeight(this.aircraft.position.x, this.aircraft.position.z);
+        this.aircraft.step(this.world, flightInput, DT, agl, wind);
+        this.world.step();
+        this.accumulator -= DT;
+        steps++;
+      }
+      if (steps === MAX_SUBSTEPS && this.accumulator > DT) this.accumulator = 0;
+
+      // hours accumulate while flying
+      const flown = this.profile.aircraft.find((a) => a.id === this.activeAircraftId);
+      if (flown) flown.hours += frameDt / 3600;
+      this.audio.updateGame(frameDt, {
+        aircraft: {
+          jet: this.aircraft.cfg.jet, spool: this.aircraft.telemetry.rpmOrSpool,
+          throttle: this.aircraftThrottle, vol: 1,
+        },
+        wind: { speedMs: this.aircraft.telemetry.airspeedKmh / 3.6, weatherWindMs: this.weather.params.windSpeed },
+      });
+      this.aircraftPropAngle += (this.aircraft.cfg.jet ? 30 : 40 + this.aircraftThrottle * 120) * frameDt;
+    } else if (!paused) {
       this.accumulator += frameDt;
       let steps = 0;
       const input = this.simInput();
@@ -411,8 +514,21 @@ class Game {
       { pos: new THREE.Vector3(cp2.x, cp2.y, cp2.z), fwd: new THREE.Vector3(fwd.x, fwd.y, fwd.z) }, 1 - dayF);
 
     // render
-    this.view.update(this.car);
-    this.camRig.update(frameDt, this.rc.camera, this.car);
+    if (this.mode === 'fly' && this.aircraft && this.aircraftView) {
+      const p = this.aircraft.position;
+      const q = this.aircraft.body.rotation();
+      this.aircraftView.update(p.x, p.y, p.z, q.x, q.y, q.z, q.w, this.aircraftPropAngle, this.aircraftGearDown ? 1 : 0);
+      // chase camera behind aircraft
+      const fwd = this.aircraft.forwardVec();
+      const dist = 14 + this.aircraft.telemetry.airspeedKmh * 0.02;
+      const camTarget = new THREE.Vector3(p.x - fwd.x * dist, p.y + 4.5, p.z - fwd.z * dist);
+      const t = 1 - Math.exp(-frameDt * 4);
+      this.rc.camera.position.lerp(camTarget, t);
+      this.rc.camera.lookAt(p.x + fwd.x * 10, p.y, p.z + fwd.z * 10);
+    } else {
+      this.view.update(this.car);
+      this.camRig.update(frameDt, this.rc.camera, this.car);
+    }
     this.rc.renderer.render(this.rc.scene, this.rc.camera);
 
     // toast fade
@@ -429,12 +545,22 @@ class Game {
       this.fps = this.fpsFrames / this.fpsTime;
       this.fpsFrames = 0; this.fpsTime = 0;
     }
-    const t = this.car.telemetry;
-    el('speed').textContent = Math.round(t.speedKmh).toString();
-    el('gear').textContent = t.gear === -1 ? 'R' : t.gear === 0 ? 'N' : String(t.gear);
-    el('rpm-bar').style.width = `${Math.min(100, (t.rpm / this.car.spec.engine.redlineRpm) * 100)}%`;
-    el('rpm-text').textContent = `${Math.round(t.rpm / 10) * 10} rpm`;
-    el('boost').textContent = t.boost > 0.05 ? `+${t.boost.toFixed(2)} bar boost` : '—';
+    if (this.mode === 'fly' && this.aircraft) {
+      const f = this.aircraft.telemetry;
+      el('speed').textContent = Math.round(f.airspeedKmh).toString();
+      el('gear').textContent = this.aircraftGearDown ? 'GR' : 'UP';
+      el('rpm-bar').style.width = `${Math.round(this.aircraftThrottle * 100)}%`;
+      el('rpm-text').textContent = `ALT ${Math.round(f.altitudeM)}m · VS ${f.vspeedMs.toFixed(1).replace('-', '')}${f.vspeedMs < 0 ? '↓' : '↑'} · HDG ${Math.round(f.headingDeg)}°`;
+      el('boost').textContent = f.stallFactor > 0.05 ? '⚠ STALL' : `THR ${Math.round(this.aircraftThrottle * 100)}% · G ${f.gLoad.toFixed(1)}`;
+      el('fps').textContent = `${Math.round(this.fps)} fps · ${this.aircraft.cfg.name} · X to exit`;
+    } else {
+      const t = this.car.telemetry;
+      el('speed').textContent = Math.round(t.speedKmh).toString();
+      el('gear').textContent = t.gear === -1 ? 'R' : t.gear === 0 ? 'N' : String(t.gear);
+      el('rpm-bar').style.width = `${Math.min(100, (t.rpm / this.car.spec.engine.redlineRpm) * 100)}%`;
+      el('rpm-text').textContent = `${Math.round(t.rpm / 10) * 10} rpm`;
+      el('boost').textContent = t.boost > 0.05 ? `+${t.boost.toFixed(2)} bar boost` : '—';
+    }
     const region = this.worldModel.regionAt(pos.x, pos.z);
     el('surface').textContent = region ? region.name : 'Vantara';
     el('fps').textContent = `${Math.round(this.fps)} fps · ₡${this.profile.credits.toLocaleString()} · ESC menu`;
