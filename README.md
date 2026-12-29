@@ -4,6 +4,8 @@
 
 An original single-player, offline-first open-world motorsport RPG built with **Three.js + TypeScript**.
 
+**Play now: [abasing.github.io/Meridian](https://abasing.github.io/Meridian/)** — or grab the offline build zip from [Releases](https://github.com/Abasing/Meridian/releases) (unzip, serve, play; saves live in your browser's IndexedDB).
+
 Three interconnected careers share one world, one economy, one save:
 
 1. **GROUND** — racing, drifting, rallying (including snow rally), hill climbs, drag, vehicle engineering and tuning.
@@ -11,6 +13,8 @@ Three interconnected careers share one world, one economy, one save:
 3. **EXPEDITION** — exploration, discoveries, recovery contracts, a discovery journal, specialized equipment.
 
 No accounts. No servers. No microtransactions. No internet required at runtime. All progression persists locally (IndexedDB).
+
+**Controls:** WASD drive · SPACE handbrake · C camera · R reset · X exit/board car · T replay last 45s · P photo mode (ENTER captures) · F3 perf HUD · ESC menu. Flying: W/S throttle, arrows pitch, A/D roll, Q/E rudder, G gear, B brakes, X land-and-exit.
 
 ## Technology (locked by directive)
 

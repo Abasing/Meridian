@@ -67,3 +67,14 @@ Newest first. Keep concise. Push with code.
 - VehicleView: updateKinematic/applyPose now share one applyPoseImpl (wheels always placed from spec.wheelConns).
 - 122/122 tests (14 files), tsc clean, build clean, CI green, 2 pushes.
 - NEXT: mirage HiZ/impostors, Tauri (needs Rust), real-GPU sweep, replay for flights + races (auto-trigger after race finish), NPC pedestrians, cloud shadow projection onto terrain (currently global factor).
+
+## 2026-12-30 — Session 6 (CI/CD: the game now ships itself)
+
+- **GitHub Actions is now the game's factory** — four workflows, all green:
+  - **CI** (ubuntu + **windows** matrix): tsc, vitest, build on both OSes; benchmark linux-only.
+  - **E2E** (`e2e.yml` + `scripts/e2e.mjs`): Playwright Chromium **plays the actual game on every push** — boot → waits for wheel contact (chunk streaming) → drives (telemetry polled until >2 km/h) → Escape opens AND closes the menu → flagship spawned (LOD0 ≥100k tris asserted) → zero page errors; 4 screenshots uploaded as artifacts on every run incl. failure. Verified locally end-to-end first.
+  - **Release**: tag `v0.1.0` produced **[meridian-web-v0.1.0.zip](https://github.com/Abasing/Meridian/releases/download/v0.1.0/meridian-web-v0.1.0.zip)** (1.8 MB offline build) attached to a GitHub Release — spec acceptance criterion 20 (distributable build) is now automated.
+  - **Pages**: every push deploys dist/ → **the game is playable at https://abasing.github.io/Meridian/** (base './' was already subpath-safe; Pages enablement needed a one-time PAT call — default token can't flip it).
+- **Real UX bug caught by CI E2E**: a second Escape left the menu open (input handler early-returned on all actions while a screen was up). Fixed: Escape toggles any open screen closed. E2E now asserts open+close — regression-locked.
+- 122/122 tests, tsc clean, build clean, all four workflows green on the same commit.
+- NEXT: Playwright flight E2E (takeoff path), tag v0.2.0 once more content lands, mirage HiZ/impostors, Tauri.
