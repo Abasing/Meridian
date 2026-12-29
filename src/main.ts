@@ -11,9 +11,9 @@ import { createVehicleView, type VehicleView } from './render/vehicleMesh';
 import { InputState } from './game/input';
 import { CameraRig } from './game/camera';
 import { AudioSystem, engineAudioParams } from './audio/engine';
-import { buildWorldModel, WorldModel, DISCOVERIES, AIRFIELDS, type EventDef } from './sim/worldgen';
+import { buildWorldModel, WorldModel, DISCOVERIES, AIRFIELDS, type EventDef, type ContractDef } from './sim/worldgen';
 import { makeSurfaceState, SurfaceType } from './sim/surface';
-import { yawFor } from './sim/math';
+import { clamp } from './sim/math';
 import { AIRCRAFT, AIRCRAFT_ECONOMY } from './sim/aircraftCatalog';
 import { AircraftEntity, type FlightInput } from './physics/aircraft';
 import { createAircraftView, type AircraftView } from './render/aircraftMesh';
@@ -26,6 +26,8 @@ import { PropsWorld } from './world/props';
 import { WeatherFx } from './render/weatherFx';
 import { WaterRenderer } from './render/water';
 import { RaceSession, type RacerState } from './sim/racing';
+import { startContract, tickContract, contractPayout, contractObjective, type ContractSession } from './sim/contracts';
+import { buildGateCourse, tickGateCourse, gateScore, makeLandingChallenge, scoreLanding, type GateCourse, type LandingChallenge } from './sim/flight';
 import { SaveManager } from './sim/save';
 import {
   freshProfile, addXp, addReputation, eventPayout, buyUpgrade,
@@ -88,6 +90,14 @@ class Game {
   private aircraftGearDown = true;
   private aircraftPropAngle = 0;
 
+  // expedition contracts + flight challenges
+  private contract: ContractSession | null = null;
+  private gateCourse: GateCourse | null = null;
+  private gateMeshes: THREE.Mesh[] = [];
+  private landing: LandingChallenge | null = null;
+  private wasAirborne = false;
+  private flightEvent: EventDef | null = null;
+
   // racing
   private race: RaceSession | null = null;
   private raceEvent: EventDef | null = null;
@@ -128,6 +138,7 @@ class Game {
       if (a === 'reset') this.resetCar();
       if (a === 'pause') this.openMenu();
       if (a === 'gear') this.aircraftGearDown = !this.aircraftGearDown;
+      if (a === 'photo') this.takePhoto();
       if (a === 'exit-vehicle') this.exitFlyMode();
     };
 
@@ -146,6 +157,7 @@ class Game {
 
   private setupUI(): void {
     this.ui = new UI({
+      onStartContract: (c) => this.startContract(c),
       onResume: () => this.resume(),
       onBuyVehicle: (id) => {
         if (buyVehicle(this.profile, id)) {
@@ -173,7 +185,7 @@ class Game {
         this.spawnFromProfile();
         this.renderScreen();
       },
-      onStartEvent: (e) => this.startEvent(e),
+      onStartEvent: (e) => { if (e.type === 'flight') this.startFlightEvent(e); else this.startEvent(e); },
       onBuyAircraft: (id) => {
         const eco = AIRCRAFT_ECONOMY.get(id);
         if (!eco || this.profile.credits < eco.price) return;
@@ -216,10 +228,12 @@ class Game {
   private renderScreen(): void {
     if (this.screen === 'menu') this.ui.renderMenu(this.profile, true);
     else if (this.screen === 'garage') this.ui.renderGarage(this.profile);
+    else if (this.screen === 'hangar') this.ui.renderHangar(this.profile);
     else if (this.screen === 'events') this.ui.renderEvents(this.profile);
     else if (this.screen === 'licenses') this.ui.renderLicenses(this.profile);
     else if (this.screen === 'map') this.ui.renderMap(this.profile);
     else if (this.screen === 'journal') this.ui.renderJournal(this.profile);
+    else if (this.screen === 'contracts') this.ui.renderContracts(this.profile);
   }
 
   // ------------------------------------------------------------------ vehicles
@@ -317,6 +331,76 @@ class Game {
     this.ui.showRaceHud();
   }
 
+  private startContract(c: ContractDef): void {
+    this.contract = startContract(c);
+    this.resume();
+    this.flashToast(`Contract accepted: ${c.title}`);
+  }
+
+  private takePhoto(): void {
+    if (!this.contract || this.contract.def.type !== 'photo') return;
+    const r = tickContract(this.contract, this.car.position.x, this.car.position.z, 0, 1, 0);
+    if (r === 'photo') {
+      const payout = contractPayout(this.contract);
+      this.profile.credits += payout.credits;
+      addXp(this.profile, 'expedition', payout.xp);
+      addReputation(this.profile, 'explorer', Math.round(payout.xp * 0.5));
+      this.flashToast(`Shot delivered: +\u20a1${payout.credits.toLocaleString()}`);
+      this.contract = null;
+      void this.persist();
+    } else {
+      this.flashToast('Get closer to the subject first.');
+    }
+  }
+
+  private startFlightEvent(event: EventDef): void {
+    const road = this.worldModel.roads.get(event.routeId);
+    if (!road) return;
+    this.flightEvent = event;
+    this.resume();
+    if (event.id === 'intl_landing') {
+      const af = AIRFIELDS[0];
+      this.landing = makeLandingChallenge({ x: af.center.x, z: af.center.y });
+      this.enterFlyMode('sparrow_152');
+      this.flashToast('Circuit the field and land back in the zone. Gentle touchdown pays.');
+    } else {
+      this.clearGateMeshes();
+      this.gateCourse = buildGateCourse(road.spline, road.elev, 12, 120);
+      const gateMat = new THREE.MeshStandardMaterial({ color: 0xe0a13a, emissive: 0xe0a13a, emissiveIntensity: 0.55, transparent: true, opacity: 0.7 });
+      for (const gate of this.gateCourse.gates) {
+        const m = new THREE.Mesh(new THREE.TorusGeometry(gate.radius, 2.5, 8, 24), gateMat.clone());
+        m.position.set(gate.x, gate.y, gate.z);
+        const idx = clamp(Math.round(gate.index * (road.spline.length / (this.gateCourse.gates.length + 1)) / (road.spline.length / Math.max(1, road.spline.sampleCount - 1))), 0, road.spline.sampleCount - 1);
+        m.rotation.y = road.spline.headingAt(road.spline.sampleS(idx));
+        this.rc.scene.add(m);
+        this.gateMeshes.push(m);
+      }
+      this.enterFlyMode('sparrow_152');
+      this.flashToast(`Gate run: ${this.gateCourse.gates.length} gates. Fly through the rings!`);
+    }
+  }
+
+  private clearGateMeshes(): void {
+    for (const m of this.gateMeshes) this.rc.scene.remove(m);
+    this.gateMeshes = [];
+    this.gateCourse = null;
+    this.landing = null;
+    this.flightEvent = null;
+  }
+
+  private finishFlightEvent(): void {
+    const event = this.flightEvent;
+    if (!event) return;
+    const score = this.gateCourse ? gateScore(this.gateCourse) : 900;
+    const payout = { credits: Math.round(score * (event.rewardTier >= 3 ? 2.4 : 1.4)), xp: Math.round(score / 6) };
+    this.profile.credits += payout.credits;
+    addXp(this.profile, 'air', payout.xp);
+    addReputation(this.profile, 'pilot', Math.round(payout.xp * 0.6));
+    void this.persist();
+    this.clearGateMeshes();
+    this.flashToast(`${event.name} complete: +\u20a1${payout.credits.toLocaleString()} \u00b7 +${payout.xp} XP`);
+  }
+
   private clearAiViews(): void {
     for (const a of this.aiViews) {
       this.rc.scene.remove(a.view.root);
@@ -379,6 +463,81 @@ class Game {
       this.lastTrackPos = { x: p.x, z: p.z };
     } else if (!this.lastTrackPos) {
       this.lastTrackPos = { x: p.x, z: p.z };
+    }
+  }
+
+  private tickContractAndFlight(dtS: number): void {
+    if (this.contract && this.mode === 'drive') {
+      const p = this.car.position;
+      const ev = tickContract(this.contract, p.x, p.z, dtS, this.profile.vehicles[this.profile.activeVehicle].condition.body, this.car.telemetry.speedKmh);
+      if (ev === 'arrived') {
+        if (this.contract.phase === 'toDropoff' && this.contract.def.type !== 'photo') {
+          this.flashToast('Cargo secured. Deliver it!');
+        } else if (this.contract.phase === 'done') {
+          const payout = contractPayout(this.contract);
+          this.profile.credits += payout.credits;
+          addXp(this.profile, 'expedition', payout.xp);
+          addReputation(this.profile, 'explorer', Math.round(payout.xp * 0.5));
+          this.flashToast(`Contract complete: +\u20a1${payout.credits.toLocaleString()}${payout.penalized ? ' (damage docked)' : ''}`);
+          this.contract = null;
+          void this.persist();
+        }
+      }
+    }
+    if (this.gateCourse && this.aircraft && this.mode === 'fly') {
+      const ap = this.aircraft.position;
+      const res = tickGateCourse(this.gateCourse, ap.x, ap.y, ap.z, this.aircraft.telemetry.airspeedKmh / 3.6, dtS);
+      if (res === 'gate' || res === 'finished') {
+        const idx = Math.min(this.gateCourse.nextGate, this.gateMeshes.length - 1);
+        this.gateMeshes.forEach((m, i) => {
+          (m.material as THREE.MeshStandardMaterial).emissiveIntensity = i === idx ? 1.1 : 0.35;
+        });
+        if (res === 'gate') this.flashToast(`Gate ${this.gateCourse.nextGate}/${this.gateCourse.gates.length}`);
+        if (res === 'finished') this.finishFlightEvent();
+      }
+    }
+    if (this.landing && this.aircraft && this.mode === 'fly') {
+      const agl = this.aircraft.position.y - this.worldModel.terrainHeight(this.aircraft.position.x, this.aircraft.position.z);
+      const onGround = this.aircraft.telemetry.onGround;
+      if (!onGround && agl > 8) this.wasAirborne = true;
+      if (this.wasAirborne && onGround && agl < 3) {
+        const p = this.aircraft.position;
+        const score = scoreLanding(this.landing, Math.abs(this.aircraft.telemetry.vspeedMs), p.x, p.z);
+        if (this.landing.centerDist < this.landing.radius * 2.5) {
+          this.profile.credits += score;
+          addXp(this.profile, 'air', Math.round(score / 4));
+          addReputation(this.profile, 'pilot', Math.round(score / 8));
+          this.flashToast(`Landing scored ${score} (VS ${this.landing.touchdownVsMs.toFixed(1)} m/s, ${Math.round(this.landing.centerDist)}m off)`);
+          void this.persist();
+        }
+        this.wasAirborne = false;
+        this.landing = null;
+        this.flightEvent = null;
+      }
+    }
+    // objective HUD
+    const obj = this.contract ? contractObjective(this.contract) : null;
+    let objEl = document.getElementById('objective');
+    if (!objEl) {
+      objEl = document.createElement('div');
+      objEl.id = 'objective';
+      objEl.style.cssText = 'position:fixed;top:130px;left:50%;transform:translateX(-50%);z-index:14;color:#e8e6e0;background:rgba(12,15,20,0.8);border:1px solid rgba(255,255,255,0.1);padding:6px 16px;border-radius:6px;font-size:12px;letter-spacing:0.1em';
+      document.body.appendChild(objEl);
+    }
+    if (obj && this.mode === 'drive') {
+      const p = this.car.position;
+      const dist = Math.hypot(p.x - obj.x, p.z - obj.z);
+      const bearing = Math.atan2(obj.z - p.z, obj.x - p.x) * 180 / Math.PI;
+      objEl.textContent = `${obj.label}: ${Math.round(dist)}m \u00b7 bearing ${Math.round((bearing + 360) % 360)}\u00b0`;
+      objEl.style.display = 'block';
+    } else if (this.gateCourse && this.mode === 'fly') {
+      objEl.textContent = `Gates ${this.gateCourse.nextGate}/${this.gateCourse.gates.length} \u00b7 ${this.gateCourse.elapsedS.toFixed(1)}s`;
+      objEl.style.display = 'block';
+    } else if (this.landing) {
+      objEl.textContent = 'Land back at Meridian Intl \u2014 inside the zone, gentle vertical speed';
+      objEl.style.display = 'block';
+    } else {
+      objEl.style.display = 'none';
     }
   }
 
@@ -543,6 +702,7 @@ class Game {
       }
 
       this.emitTracks();
+      this.tickContractAndFlight(frameDt);
       this.checkDiscoveries();
       this.profile.playtimeS += frameDt;
       void this.saves?.maybeAutosave(this.profile, this.profile.playtimeS);

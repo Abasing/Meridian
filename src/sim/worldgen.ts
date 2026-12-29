@@ -201,7 +201,7 @@ export const DISCOVERIES: readonly DiscoveryDef[] = [
 
 // ---------------------------------------------------------------- events
 
-export type EventType = 'circuit' | 'sprint' | 'timeTrial' | 'rally' | 'drift' | 'drag' | 'hillclimb' | 'offroad';
+export type EventType = 'circuit' | 'sprint' | 'timeTrial' | 'rally' | 'drift' | 'drag' | 'hillclimb' | 'offroad' | 'flight';
 
 export interface EventDef {
   id: string;
@@ -211,7 +211,7 @@ export interface EventDef {
   laps: number; // 0 = point-to-point
   aiCount: number;
   rewardTier: 1 | 2 | 3 | 4;
-  licenseReq: 'none' | 'street' | 'racing' | 'rally' | 'drift';
+  licenseReq: 'none' | 'street' | 'racing' | 'rally' | 'drift' | 'air_student' | 'air_private';
   description: string;
 }
 
@@ -226,6 +226,9 @@ export const EVENTS: readonly EventDef[] = [
   { id: 'cinder_hillclimb', name: 'Cinderpeak Hillclimb', type: 'hillclimb', routeId: 'hillclimb', laps: 1, aiCount: 0, rewardTier: 2, licenseReq: 'racing', description: 'Against the clock, up the mountain.' },
   { id: 'dune_endurance', name: 'Dunes Endurance', type: 'offroad', routeId: 'e_desert', laps: 1, aiCount: 4, rewardTier: 3, licenseReq: 'none', description: 'Full-length desert crossing against the field.' },
   { id: 'lake_gp', name: 'Vetrost Ice GP', type: 'circuit', routeId: 'lake_road', laps: 3, aiCount: 5, rewardTier: 3, licenseReq: 'rally', description: 'Three laps around the frozen lake. Bring courage.' },
+  { id: 'alpine_gates', name: 'Alpine Gate Run', type: 'flight', routeId: 'n_pass', laps: 0, aiCount: 0, rewardTier: 3, licenseReq: 'air_student', description: 'Twelve gates threading the pass. Altitude discipline required.' },
+  { id: 'coast_gates', name: 'Coastal Gate Run', type: 'flight', routeId: 's_coast', laps: 0, aiCount: 0, rewardTier: 2, licenseReq: 'air_student', description: 'Low-altitude gates over Aldermere Bay.' },
+  { id: 'intl_landing', name: 'Meridian Intl Precision Landing', type: 'flight', routeId: 'city_main', laps: 0, aiCount: 0, rewardTier: 2, licenseReq: 'air_student', description: 'Take off from Meridian Intl, land back within the zone. Smooth touchdowns pay.' },
 ];
 
 // ---------------------------------------------------------------- contracts

@@ -8,10 +8,10 @@ import { LICENSE_REQS, levelOf, reputationTier, sellValue, repairCost, type Lice
 import { upgradeCost } from '../sim/vehicleCatalog';
 import { VEHICLE_ECONOMY, VEHICLE_SPECS, UPGRADE_KEYS, MAX_UPGRADE_LEVEL, applyUpgrades } from '../sim/vehicleCatalog';
 import { AIRCRAFT, AIRCRAFT_ECONOMY } from '../sim/aircraftCatalog';
-import { EVENTS, DISCOVERIES, AIRFIELDS, ROADS, type EventDef } from '../sim/worldgen';
+import { EVENTS, DISCOVERIES, AIRFIELDS, ROADS, CONTRACTS, type EventDef } from '../sim/worldgen';
 import { tireName } from '../sim/surface';
 
-export type UIScreen = 'none' | 'menu' | 'garage' | 'hangar' | 'events' | 'map' | 'journal' | 'results' | 'licenses';
+export type UIScreen = 'none' | 'menu' | 'garage' | 'hangar' | 'events' | 'map' | 'journal' | 'results' | 'licenses' | 'contracts';
 
 export interface UICallbacks {
   onResume(): void;
@@ -23,6 +23,7 @@ export interface UICallbacks {
   onUpgrade(index: number, key: string): void;
   onSelectVehicle(index: number): void;
   onStartEvent(event: EventDef): void;
+  onStartContract(c: import('../sim/worldgen').ContractDef): void;
   onBuyLicense(id: LicenseId): void;
   onToggleAudio(): void;
   onQuitToMenu(): void;
@@ -144,6 +145,7 @@ export class UI {
       ['Licenses', 'Certifications', () => { this.renderLicenses(profile); }],
       ['Map', 'World of Vantara', () => { this.renderMap(profile); }],
       ['Journal', 'Expedition discoveries', () => { this.renderJournal(profile); }],
+      ['Contracts', 'Expedition work', () => { this.renderContracts(profile); }],
       ['Audio', 'Toggle sound', () => this.cb.onToggleAudio()],
       ['Save', 'Save now', () => this.cb.onQuitToMenu()],
     ];
@@ -256,6 +258,20 @@ export class UI {
         <div><div class="t">${id.replace('air_', 'air · ').replace('_', ' ').toUpperCase()}</div>
         <div class="d">requires ${req.xpTrack} level ${req.minLevel} · fee ₡${req.fee.toLocaleString()}</div></div>`);
       this.btn(r, owned ? 'HELD' : `BUY ₡${req.fee.toLocaleString()}`, () => this.cb.onBuyLicense(id), owned || profile.credits < req.fee);
+    }
+  }
+
+  // ------------------------------------------------------------------ contracts
+
+  renderContracts(profile: Profile): void {
+    void profile;
+    this.show('contracts');
+    const p = this.panel('CONTRACTS', 'haul · recover · photograph');
+    for (const c of CONTRACTS) {
+      const r = this.row(p, `
+        <div><div class="t">${c.title} <span style="color:#e0a13a;font-size:12px">₡${c.pay.toLocaleString()}</span></div>
+        <div class="d">${c.description}</div></div>`);
+      this.btn(r, 'Accept', () => this.cb.onStartContract(c));
     }
   }
 
