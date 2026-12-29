@@ -104,7 +104,10 @@ export function computeChecksum(p: Profile): string {
 }
 
 function makeRecord(p: Profile): SaveRecord {
-  return { version: p.version, data: p, savedAt: Date.now(), checksum: computeChecksum(p) };
+  // DEEP COPY: the game keeps mutating its live profile object; storing it by
+  // reference would let later mutations corrupt backups retroactively.
+  const snapshot = JSON.parse(JSON.stringify(p)) as Profile;
+  return { version: snapshot.version, data: snapshot, savedAt: Date.now(), checksum: computeChecksum(snapshot) };
 }
 
 function isValidRecord(rec: SaveRecord | undefined): rec is SaveRecord {

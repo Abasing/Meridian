@@ -47,6 +47,7 @@ describe('progression: economy', () => {
     addXp(p, 'ground', 3000);
     expect(canBuyVehicle(p, 'kagayaki_rs9')).toBe(false); // rep tier too low
     p.reputation.racer = 500;
+    p.credits = 300000; // flagship is expensive
     expect(canBuyVehicle(p, 'kagayaki_rs9')).toBe(true);
   });
 
