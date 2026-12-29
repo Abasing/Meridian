@@ -6,6 +6,7 @@
 // Everything derives from WORLD_SEED — no network, fully reproducible.
 
 import { Spline, Vec2, clamp, fbm2D, lerp, smoothStep } from './math';
+import { ErosionField } from './erosion';
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 import { SurfaceType } from './surface';
@@ -396,12 +397,18 @@ export class WorldModel {
     const cityBlend = 1 - smoothStep(clamp01((dc - 1100) / 500));
     h = lerp(h, CITY_ELEVATION + fbm2D(WORLD_SEED ^ 7, x * 0.002, z * 0.002, 2) * 2, cityBlend);
 
-    // mountains north (ridge noise)
+    // mountains north: erosion-carved inside the Cinderpeak rect, analytic
+    // (blended at the border) outside it
     const dm = Math.max(0, (z - 1800) / 1200);
     const mountainMask = smoothStep(clamp01(dm)) * (1 - 0.55 * smoothStep(clamp01((Math.abs(x) - 1200) / 1800)));
-    const ridge = 1 - Math.abs(fbm2D(WORLD_SEED ^ 21, x * 0.0011, z * 0.0011, 4) * 2 - 1);
-    const ridgeFine = 1 - Math.abs(fbm2D(WORLD_SEED ^ 33, x * 0.004, z * 0.004, 3) * 2 - 1);
-    h += mountainMask * (ridge * 520 + ridgeFine * 90 + 60);
+    let mountainH = this.mountainAnalytic(x, z);
+    if (this.erosion.inside(x, z)) {
+      const eroded = this.erosion.sample(x, z);
+      const edge = Math.min(x - (-2600), 1800 - x, z - 1800, 4000 - z);
+      const t = clamp01(edge / 240);
+      mountainH = lerp(mountainH, eroded, t);
+    }
+    h += mountainMask * mountainH;
 
     // desert east (dunes)
     const dd = Math.max(0, (x - 2100) / 900);
@@ -433,6 +440,22 @@ export class WorldModel {
   }
 
   private afTrig = AIRFIELDS.map((af) => ({ af, c: Math.cos(-af.heading), s: Math.sin(-af.heading), base: 0 }));
+
+  /** Raw mountain contribution (ridges), pre-erosion. */
+  private mountainAnalytic(x: number, z: number): number {
+    const ridge = 1 - Math.abs(fbm2D(WORLD_SEED ^ 21, x * 0.0011, z * 0.0011, 4) * 2 - 1);
+    const ridgeFine = 1 - Math.abs(fbm2D(WORLD_SEED ^ 33, x * 0.004, z * 0.004, 3) * 2 - 1);
+    return ridge * 520 + ridgeFine * 90 + 60;
+  }
+
+  // Hydraulic + thermal erosion over the Cinderpeak rect (built once, ~0.5s).
+  // depthScale 0.1: valleys carve ~45m, peaks trim, scree stays craggy.
+  private erosion = new ErosionField({
+    minX: -2600, minZ: 1800, maxX: 1800, maxZ: 4000, resolution: 320,
+    droplets: 60000, inertia: 0.08, capacityFactor: 1.2, erosionRate: 0.06,
+    depositionRate: 0.14, evaporate: 0.02, gravity: 4, maxDropletLifetime: 42,
+    thermalPasses: 6, talusAngle: 0.9, thermalStrength: 0.09, seed: 0x4d4552, depthScale: 0.1,
+  }, (x, z) => this.mountainAnalytic(x, z));
 
   /**
    * Final terrain height INCLUDING road/airfield flattening.
