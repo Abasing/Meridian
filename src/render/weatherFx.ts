@@ -37,13 +37,17 @@ export class WeatherFx {
         uWind: { value: new THREE.Vector2() },
         uMode: { value: 0 }, // 0 = none, 1 = rain, 2 = snow
         uOpacity: { value: 0 },
+        uCount: { value: 1 }, // density fraction 0..1 (quality preset)
         uFogColor: { value: new THREE.Color(0x9db8d2) },
       },
       vertexShader: /* glsl */ `
-        uniform float uTime; uniform vec3 uCamPos; uniform vec2 uWind; uniform float uMode;
+        uniform float uTime; uniform vec3 uCamPos; uniform vec2 uWind; uniform float uMode; uniform float uCount;
         attribute float seed;
         varying float vAlpha;
         void main() {
+          // particle-count gate: seeds are rand()*1000; kill the tail of the pool
+          float gate = step(seed, uCount * 1000.0);
+          if (gate < 0.5) { gl_PointSize = 0.0; gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
           vec3 p = position;
           float fall = uMode == 1.0 ? 42.0 : 5.0; // m/s
           float flutter = uMode == 2.0 ? sin(uTime * 2.0 + seed) * 1.5 : 0.0;
@@ -84,6 +88,11 @@ export class WeatherFx {
   }
 
   /** Call per frame with the car transform. */
+  /** Quality preset: fraction of the particle pool that renders. */
+  setDensity(f: number): void {
+    this.mat.uniforms.uCount.value = Math.max(0.05, Math.min(1, f));
+  }
+
   update(dt: number, cam: THREE.Camera, sample: WeatherSample, carObj: { pos: THREE.Vector3; fwd: THREE.Vector3 } | undefined, nightF: number): void {
     this.time += dt;
     this.mat.uniforms.uTime.value = this.time;

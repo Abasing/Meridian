@@ -11,7 +11,7 @@ import { AIRCRAFT, AIRCRAFT_ECONOMY } from '../sim/aircraftCatalog';
 import { EVENTS, DISCOVERIES, AIRFIELDS, ROADS, CONTRACTS, type EventDef } from '../sim/worldgen';
 import { tireName } from '../sim/surface';
 
-export type UIScreen = 'none' | 'menu' | 'garage' | 'hangar' | 'events' | 'map' | 'journal' | 'results' | 'licenses' | 'contracts';
+export type UIScreen = 'none' | 'menu' | 'garage' | 'hangar' | 'events' | 'map' | 'journal' | 'results' | 'licenses' | 'contracts' | 'settings';
 
 export interface UICallbacks {
   onResume(): void;
@@ -27,6 +27,10 @@ export interface UICallbacks {
   onBuyLicense(id: LicenseId): void;
   onToggleAudio(): void;
   onQuitToMenu(): void;
+  onSetQualityPreset(preset: 'low' | 'medium' | 'high' | 'ultra'): void;
+  onSetQualityField(field: string, delta: number): void;
+  onToggleBenchmark(): void;
+  onOpenSettings(): void;
 }
 
 const PANEL_CSS = `
@@ -146,6 +150,7 @@ export class UI {
       ['Map', 'World of Vantara', () => { this.renderMap(profile); }],
       ['Journal', 'Expedition discoveries', () => { this.renderJournal(profile); }],
       ['Contracts', 'Expedition work', () => { this.renderContracts(profile); }],
+      ['Settings', 'Quality · benchmark', () => { this.cb.onOpenSettings(); }],
       ['Audio', 'Toggle sound', () => this.cb.onToggleAudio()],
       ['Save', 'Save now', () => this.cb.onQuitToMenu()],
     ];
@@ -153,6 +158,54 @@ export class UI {
       const r = this.row(p, `<div><div class="t">${t}</div><div class="d">${d}</div></div>`);
       this.btn(r, 'Open', fn);
     }
+  }
+
+  // ------------------------------------------------------------------ settings
+
+  renderSettings(q: import('./settings').QualitySettings): void {
+    this.show('settings');
+    const p = this.panel('SETTINGS', 'Quality · rendering · benchmark');
+    // presets
+    const presetRow = this.row(p, `<div><div class="t">Quality preset</div><div class="d">named budgets, Low → Ultra</div></div>`);
+    for (const name of ['low', 'medium', 'high', 'ultra'] as const) {
+      const b = document.createElement('button');
+      b.className = 'ui-btn';
+      b.textContent = q.preset === name ? `● ${name}` : name;
+      b.onclick = () => this.cb.onSetQualityPreset(name);
+      presetRow.appendChild(b);
+    }
+    const custom = document.createElement('span');
+    custom.style.cssText = 'color:#8a8f98;font-size:11px;align-self:center;margin-left:8px';
+    custom.textContent = q.preset === 'custom' ? 'custom' : '';
+    presetRow.appendChild(custom);
+
+    const fields: Array<[string, string, number, number, number, number]> = [
+      ['Shadows', 'directional shadow map (0 = off)', q.shadowRes, 0, 4096, 1024],
+      ['View distance', 'fog far + draw distance (m)', q.viewDistance, 1000, 4000, 200],
+      ['Cloud steps', 'volumetric raymarch (0 = off)', q.cloudSteps, 0, 64, 8],
+      ['Particles', 'precipitation density', q.particles, 0.05, 1, 0.15],
+      ['Vegetation', 'props density multiplier', q.vegetation, 0.4, 1.4, 0.3],
+      ['Pixel ratio', 'render scale cap', q.pixelRatio, 0.75, 2, 0.25],
+      ['Chunk budget', 'terrain builds per frame', q.terrainBudget, 1, 10, 1],
+    ];
+    for (const [label, desc, val, min, max, step] of fields) {
+      const r = this.row(p, `<div><div class="t">${label}</div><div class="d">${desc}</div></div>`);
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'display:flex;align-items:center;gap:8px';
+      const dec = document.createElement('button'); dec.className = 'ui-btn'; dec.textContent = '−';
+      dec.onclick = () => this.cb.onSetQualityField(label, -step);
+      dec.disabled = val <= min + 1e-9;
+      const readout = document.createElement('span');
+      readout.style.cssText = 'min-width:64px;text-align:center;font-size:13px;color:#e8e6e0';
+      readout.textContent = val >= 10 ? String(Math.round(val)) : val.toFixed(2).replace(/\.?0+$/, '');
+      const inc = document.createElement('button'); inc.className = 'ui-btn'; inc.textContent = '+';
+      inc.onclick = () => this.cb.onSetQualityField(label, step);
+      inc.disabled = val >= max - 1e-9;
+      wrap.append(dec, readout, inc);
+      r.appendChild(wrap);
+    }
+    const benchRow = this.row(p, `<div><div class="t">Benchmark overlay</div><div class="d">fps · draw calls · triangles · physics ms (F3)</div></div>`);
+    this.btn(benchRow, 'Toggle', () => this.cb.onToggleBenchmark());
   }
 
   // ------------------------------------------------------------------ garage

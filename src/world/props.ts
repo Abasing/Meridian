@@ -21,15 +21,44 @@ function isBlocked(w: WorldModel, x: number, z: number, margin = 8): boolean {
 export class PropsWorld {
   private group = new THREE.Group();
   private buildingMat: THREE.MeshStandardMaterial;
+  private densityMul = 1;
 
   constructor(private w: WorldModel, private scene: THREE.Scene) {
+    this.buildingMat = PropsWorld.makeBuildingMaterial();
+  }
+
+  private static makeBuildingMaterial(): THREE.MeshStandardMaterial {
     // canvas-generated window grid; emissive intensity follows night
     const tex = PropsWorld.windowTexture();
-    this.buildingMat = new THREE.MeshStandardMaterial({
+    return new THREE.MeshStandardMaterial({
       color: 0xffffff, roughness: 0.8, metalness: 0.1,
       emissive: 0xffd9a0, emissiveMap: tex, emissiveIntensity: 0.0,
       map: tex,
     });
+  }
+
+  /**
+   * Vegetation/prop density multiplier (quality preset). Rebuilds the whole
+   * population deterministically — build is seeded, so density only changes
+   * accept/reject thresholds and caps, not the world layout.
+   */
+  setDensity(f: number): void {
+    const nf = Math.max(0.15, Math.min(1.5, f));
+    if (Math.abs(nf - this.densityMul) < 0.01) return;
+    this.densityMul = nf;
+    this.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        m.geometry?.dispose();
+        const mat = m.material as THREE.Material | THREE.Material[];
+        if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+        else if (mat) mat.dispose();
+      }
+    });
+    this.scene.remove(this.group);
+    this.group = new THREE.Group();
+    this.buildingMat = PropsWorld.makeBuildingMaterial();
+    this.build();
   }
 
   private static windowTexture(): THREE.CanvasTexture {
@@ -56,9 +85,11 @@ export class PropsWorld {
     const rocks: Placement[] = [];
     const cacti: Placement[] = [];
 
-    // scatter candidates across the world
+    // scatter candidates across the world (densityMul scales caps + chances)
+    const dm = this.densityMul;
     let attempts = 0;
-    while (trees.length < 2600 && attempts < 30000) {
+    const attemptCap = Math.round(30000 * Math.max(1, dm));
+    while (trees.length < Math.round(2600 * dm) && attempts < attemptCap) {
       attempts++;
       const x = rng.range(-3900, 3900);
       const z = rng.range(-3900, 3900);
@@ -71,12 +102,12 @@ export class PropsWorld {
       const slope = Math.abs(hx - h) / 5;
       if (slope > 0.45) { rocks.push({ x, y: h, z, scale: rng.range(0.5, 2.2), rot: rng.range(0, 6.28) }); continue; }
       if (biome === 'desert') {
-        if (rng.chance(0.12)) cacti.push({ x, y: h, z, scale: rng.range(0.7, 1.6), rot: rng.range(0, 6.28) });
+        if (rng.chance(0.12 * dm)) cacti.push({ x, y: h, z, scale: rng.range(0.7, 1.6), rot: rng.range(0, 6.28) });
         else if (rng.chance(0.1)) rocks.push({ x, y: h, z, scale: rng.range(0.6, 3), rot: rng.range(0, 6.28) });
         continue;
       }
       if (biome === 'city') continue;
-      const density = biome === 'forest' ? 0.9 : biome === 'mountain' ? 0.25 : 0.2;
+      const density = (biome === 'forest' ? 0.9 : biome === 'mountain' ? 0.25 : 0.2) * dm;
       if (rng.chance(density)) {
         trees.push({ x, y: h, z, scale: rng.range(0.8, 1.7), rot: rng.range(0, 6.28) });
       } else if (rng.chance(0.08)) {

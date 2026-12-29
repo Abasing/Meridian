@@ -31,6 +31,12 @@ import { RaceSession, type RacerState } from './sim/racing';
 import { startContract, tickContract, contractPayout, contractObjective, type ContractSession } from './sim/contracts';
 import { buildGateCourse, tickGateCourse, gateScore, makeLandingChallenge, scoreLanding, type GateCourse, type LandingChallenge } from './sim/flight';
 import { SaveManager } from './sim/save';
+import { CloudLayer } from './render/clouds';
+import { BenchmarkHud, type PerfProbe } from './game/benchmark';
+import {
+  applyQuality, loadQuality, loadQualityFrom, saveQuality,
+  PRESETS, DEFAULT_QUALITY, type QualitySettings,
+} from './game/settings';
 import {
   freshProfile, addXp, addReputation, eventPayout, buyUpgrade,
   repairVehicle, sellVehicle, buyVehicle, grantLicense, applyWear,
@@ -44,6 +50,21 @@ const CATALOG: ReadonlyMap<string, VehicleSpec> = new Map(
   [STARTER_HATCH, FLAGSHIP_ROTARY, PICKUP, RALLY_AWD, MUSCLE, SUPERCAR, EXPEDITION_TRUCK].map((v) => [v.id, v]),
 );
 const AI_PAINTS = [0x2f6f4f, 0x7a3f9d, 0xc2701e, 0x3d6fa8, 0x9d2f45, 0x8a8f98];
+
+/** Settings UI label -> quality field + clamp bounds (matches ui.ts fields). */
+const SettingsFieldMap: Record<string, keyof QualitySettings> = {
+  'Shadows': 'shadowRes',
+  'View distance': 'viewDistance',
+  'Cloud steps': 'cloudSteps',
+  'Particles': 'particles',
+  'Vegetation': 'vegetation',
+  'Pixel ratio': 'pixelRatio',
+  'Chunk budget': 'terrainBudget',
+};
+const SETTINGS_BOUNDS: Partial<Record<keyof QualitySettings, [number, number]>> = {
+  shadowRes: [0, 4096], viewDistance: [1000, 4000], cloudSteps: [0, 64],
+  particles: [0.05, 1], vegetation: [0.4, 1.4], pixelRatio: [0.75, 2], terrainBudget: [1, 10],
+};
 
 function rivalSpec(tier: number): VehicleSpec {
   if (tier >= 3) return SUPERCAR;
@@ -75,6 +96,13 @@ class Game {
   private tracks!: TrackRenderer;
   private lastTrackPos: { x: number; z: number } | null = null;
   private snowAccum = 0;
+
+  // quality + benchmark
+  private clouds: CloudLayer | null = null;
+  private bench = new BenchmarkHud();
+  private quality: QualitySettings = { ...DEFAULT_QUALITY };
+  private physicsMs = 0;
+  private trafficCount = 0;
 
   // career + persistence
   private profile: Profile = freshProfile();
@@ -134,6 +162,16 @@ class Game {
     this.profile = loaded?.profile ?? freshProfile();
     this.worldTimeH = this.profile.worldTimeH;
 
+    // --- quality: persisted settings -> renderer/clouds/particles/vegetation
+    this.quality = loadQuality(await loadQualityFrom(this.saves));
+    this.clouds = new CloudLayer(this.rc.scene, { steps: this.quality.cloudSteps, segments: 48 });
+    applyQuality(this.quality, {
+      rc: this.rc,
+      clouds: this.clouds,
+      setParticleDensity: (f) => this.weatherFx.setDensity(f),
+      setVegetationDensity: (f) => this.props.setDensity(f),
+    });
+
     this.setupUI();
     this.spawnFromProfile();
 
@@ -150,6 +188,9 @@ class Game {
     };
 
     window.addEventListener('keydown', () => this.audio.ensure(), { once: true });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'F3') { e.preventDefault(); this.bench.toggle(); }
+    });
     window.addEventListener('beforeunload', () => void this.persist());
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') void this.persist();
@@ -216,7 +257,42 @@ class Game {
         this.renderScreen();
       },
       onQuitToMenu: () => void this.persist().then(() => this.resume()),
+      onOpenSettings: () => {
+        this.screen = 'settings';
+        this.ui.renderSettings(this.quality);
+      },
+      onSetQualityPreset: (preset) => {
+        this.quality = { ...PRESETS[preset] };
+        this.applyAndPersistQuality();
+        this.ui.renderSettings(this.quality);
+        this.flashToast(`Quality: ${preset}`);
+      },
+      onSetQualityField: (label, delta) => {
+        const field = SettingsFieldMap[label];
+        if (!field) return;
+        const cur = this.quality[field] as number;
+        const [min, max] = SETTINGS_BOUNDS[field] ?? [0, 1e9];
+        const v = Math.round((Math.max(min, Math.min(max, cur + delta)) + Number.EPSILON) * 1000) / 1000;
+        this.quality = { ...this.quality, [field]: v, preset: 'custom' };
+        this.applyAndPersistQuality();
+        this.ui.renderSettings(this.quality);
+      },
+      onToggleBenchmark: () => {
+        this.bench.toggle();
+        this.ui.renderSettings(this.quality);
+      },
     });
+  }
+
+  private applyAndPersistQuality(): void {
+    if (!this.rc) return;
+    applyQuality(this.quality, {
+      rc: this.rc,
+      clouds: this.clouds,
+      setParticleDensity: (f) => this.weatherFx.setDensity(f),
+      setVegetationDensity: (f) => this.props.setDensity(f),
+    });
+    if (this.saves) void saveQuality(this.saves, this.quality);
   }
 
   private openMenu(): void {
@@ -241,6 +317,7 @@ class Game {
     else if (this.screen === 'map') this.ui.renderMap(this.profile);
     else if (this.screen === 'journal') this.ui.renderJournal(this.profile);
     else if (this.screen === 'contracts') this.ui.renderContracts(this.profile);
+    else if (this.screen === 'settings') this.ui.renderSettings(this.quality);
   }
 
   // ------------------------------------------------------------------ vehicles
@@ -622,6 +699,7 @@ class Game {
       };
       const ap = this.aircraft.position;
       const wind = this.weather.gustWind(this.profile.playtimeS, ap.y);
+      const phStart = performance.now();
       while (this.accumulator >= DT && steps < MAX_SUBSTEPS) {
         const agl = this.aircraft.position.y - this.worldModel.terrainHeight(this.aircraft.position.x, this.aircraft.position.z);
         this.aircraft.step(this.world, flightInput, DT, agl, wind);
@@ -630,6 +708,7 @@ class Game {
         steps++;
       }
       if (steps === MAX_SUBSTEPS && this.accumulator > DT) this.accumulator = 0;
+      this.physicsMs = performance.now() - phStart;
 
       // hours accumulate while flying
       const flown = this.profile.aircraft.find((a) => a.id === this.activeAircraftId);
@@ -646,6 +725,7 @@ class Game {
       this.accumulator += frameDt;
       let steps = 0;
       const input = this.simInput();
+      const phStart = performance.now();
       while (this.accumulator >= DT && steps < MAX_SUBSTEPS) {
         const cp = this.car.position;
         const h = this.worldModel.terrainHeight(cp.x, cp.z);
@@ -677,6 +757,7 @@ class Game {
         steps++;
       }
       if (steps === MAX_SUBSTEPS && this.accumulator > DT) this.accumulator = 0;
+      this.physicsMs = performance.now() - phStart;
 
       // race session
       if (this.race) {
@@ -717,7 +798,7 @@ class Game {
 
     // world streaming (always)
     const cp2 = this.car.position;
-    this.terrain.update(cp2.x, cp2.z, paused ? 2 : 6);
+    this.terrain.update(cp2.x, cp2.z, paused ? 1 : this.quality.terrainBudget);
 
     // day/night + weather visuals
     if (!paused) this.worldTimeH = (this.worldTimeH + frameDt * (24 / 1800)) % 24;
@@ -741,6 +822,21 @@ class Game {
     this.weatherFx.update(frameDt, this.rc.camera, wSample,
       { pos: new THREE.Vector3(cp2.x, cp2.y, cp2.z), fwd: new THREE.Vector3(fwd.x, fwd.y, fwd.z) }, 1 - dayF);
 
+    // volumetric clouds follow the camera; overcast modulates direct sun
+    if (!paused && this.clouds) {
+      const nightF = 1 - dayF;
+      const dusk = new THREE.Color(0xffc489), noon = new THREE.Color(0xfff2dc);
+      const sunCol = dusk.clone().lerp(noon, Math.min(1, dayF * 1.4));
+      this.clouds.update(frameDt, { x: cp2.x, y: cp2.y, z: cp2.z }, sunDir, sunCol,
+        (this.rc.scene.fog as THREE.Fog).color,
+        {
+          coverage: Math.max(wSample.cloudiness, wSample.precipRate > 0.3 ? 0.75 : 0),
+          stormMul: 1 + Math.min(1.8, wSample.precipRate * 0.14),
+          windMs: wSample.windSpeed, windDirRad: wSample.windDirRad,
+        }, nightF);
+      this.rc.sun.intensity *= CloudLayer.cloudShadowFactor(wSample.cloudiness);
+    }
+
     // render
     if (this.mode === 'fly' && this.aircraft && this.aircraftView) {
       const p = this.aircraft.position;
@@ -758,6 +854,18 @@ class Game {
       this.camRig.update(frameDt, this.rc.camera, this.car);
     }
     this.rc.renderer.render(this.rc.scene, this.rc.camera);
+
+    // benchmark overlay
+    if (this.bench.visible) {
+      const probe: PerfProbe = {
+        physicsMs: this.physicsMs,
+        bodies: (this.world.world.bodies as unknown as { len(): number }).len(),
+        chunks: this.terrain.chunkCount(),
+        traffic: this.trafficCount,
+      };
+      this.bench.frame(frameDt, this.rc.renderer, probe,
+        this.mode === 'fly' && this.aircraft ? this.aircraft.cfg.name : `${this.car.spec.name} @ ${Math.round(this.car.telemetry.speedKmh)} km/h`);
+    }
 
     // wingman cinematic flyby: a jet passes at ~900 km/h every minute or so
     if (!paused) this.tickWingman(frameDt);
@@ -862,3 +970,14 @@ class Game {
 const game = new Game();
 (window as unknown as Record<string, unknown>).__game = game;
 game.start(document.querySelector<HTMLCanvasElement>('#app')!);
+
+// Offline PWA: register the service worker in production builds only.
+// The game never calls the network at runtime; the SW makes first-load
+// assets available after the connection is gone.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {
+      /* offline-first is best-effort; the game still runs without the SW */
+    });
+  });
+}

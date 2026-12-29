@@ -1,9 +1,11 @@
 // MERIDIAN - render/vehicleMesh.ts
-// Procedural vehicle meshes (slice 1): chassis composite + wheels, PBR
-// materials. The flagship RX-class high-detail loft lands in the assets pass.
+// Procedural vehicle meshes: chassis composite + wheels, PBR materials.
+// The flagship Kagayaki RS-9 uses the parametric lofted high-detail body
+// (flagshipMesh.ts) with THREE.LOD; other vehicles use the composite mesh.
 
 import * as THREE from 'three';
 import type { VehicleEntity, VehicleSpec } from '../physics/vehicle';
+import { buildFlagshipLod, buildFlagshipWheel } from './flagshipMesh';
 
 export interface VehicleView {
   root: THREE.Group;
@@ -94,10 +96,16 @@ function buildWheelMesh(spec: VehicleSpec): THREE.Group {
 /** Physics local axes: forward +X, up +Y. Three.js meshes match directly. */
 export function createVehicleView(spec: VehicleSpec, paint = 0xc23b22): VehicleView {
   const root = new THREE.Group();
-  root.add(buildChassisMesh(spec, paint));
+  const flagship = spec.id === 'kagayaki_rs9';
+  if (flagship) {
+    const { lod } = buildFlagshipLod(paint, spec);
+    root.add(lod);
+  } else {
+    root.add(buildChassisMesh(spec, paint));
+  }
   const wheels: THREE.Group[] = [];
   for (let i = 0; i < 4; i++) {
-    const w = buildWheelMesh(spec);
+    const w = flagship ? buildFlagshipWheel(spec) : buildWheelMesh(spec);
     wheels.push(w);
     root.add(w);
   }
@@ -138,9 +146,9 @@ export function createVehicleView(spec: VehicleSpec, paint = 0xc23b22): VehicleV
       tmpQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), headingRad);
       root.position.copy(tmpPos);
       root.quaternion.copy(tmpQuat);
+      const conn = spec.wheelConns;
       for (let i = 0; i < 4; i++) {
-        const ws = i < 2 ? [1.3, -0.28] : [-1.3, -0.28];
-        const local = new THREE.Vector3(1.3, ws[1], i % 2 === 0 ? -0.75 : 0.75);
+        const local = new THREE.Vector3(conn[i][0], conn[i][1] - spec.wheel.radius + 0.06, conn[i][2]);
         local.applyQuaternion(tmpQuat).add(tmpPos);
         wheels[i].position.copy(local);
         wheels[i].quaternion.copy(tmpQuat);

@@ -62,6 +62,11 @@ export class TerrainStreamer {
   }
 
   /** Per-frame update: build/unload chunks around the player. */
+  /** Resident chunk count (benchmark HUD). */
+  chunkCount(): number {
+    return this.chunks.size;
+  }
+
   update(playerX: number, playerZ: number, budgetMs = 6): void {
     const t0 = performance.now();
     const ccx = Math.floor(playerX / CHUNK_SIZE);

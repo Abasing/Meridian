@@ -208,4 +208,21 @@ export class SaveManager {
   async saveOnExit(profile: Profile): Promise<void> {
     await this.save(profile);
   }
+
+  /** Generic key/value persistence for settings etc. (same store, own keys). */
+  async setExtra(key: string, value: unknown): Promise<void> {
+    const snapshot = JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+    await this.storage.set(key, {
+      version: 1,
+      data: snapshot as unknown as Profile,
+      savedAt: Date.now(),
+      checksum: 'kv',
+    });
+  }
+
+  async getExtra<T>(key: string): Promise<T | null> {
+    const rec = await this.storage.get(key);
+    if (!rec || !rec.data) return null;
+    return rec.data as unknown as T;
+  }
 }
