@@ -46,3 +46,14 @@ Newest first. Keep concise. Push with code.
 - **Follow-up (same session): drift EVENTS live** — 2 events (Dockside Drift Trials, Pass Touge Drift) with targetScore/durationS on EventDef, 'drift' license gating, full flow (spawn → timer HUD → DriftSession from telemetry → evaluateDriftEvent → results screen with score/grade/PASSED line → payouts + records). Browser-verified end-to-end (grade C PASSED, +₡971/+140XP/+84rep, new record).
 - **Player-aircraft weathering** applied per-aircraft (seed from id); wingman keeps its own.
 - **Verdanwood erosion** — gentle hydraulic+thermal pass over the forest rect (gullies not canyons; depthScale 0.05 vs Cinderpeak 0.1), region+edge-masked blend, deterministic (105/105 incl. worldgen determinism). Forest hills verified in-browser.
+
+## 2026-12-30 — Session 4 (world life + remaining spec gaps)
+
+- **ON-FOOT CHARACTER (browser-verified, biggest remaining spec gap closed)**: procedural humanoid rig (torso/head+helmet+visor/arms/legs/boots/backpack/team stripe) with kinematic terrain-following walk (3.4/6.8 m/s), sin-driven walk cycle + phase-continuous idle sway + motion lean + scanning head. X exits the car (rig spawns at the driver door, car body stays live), X boards within 5m (graceful distance toast), garage actions while on foot board the new car. Foot branch: walk sim + traffic + persistence; drive-only gameplay explicitly guarded; third-person follow camera; foot HUD. Honest: procedural animation, not motion matching (directive §13 note). Verified: exit → footY==terrainHeight exactly → walk back → board → drive.
+- **Photo mode**: P freezes the world, hides HUD, orbits the car (A/D or arrows, height/zoom clamped); ESC/P restores. Verified in browser.
+- **Flight input analog ramping** (known-issue sweep): control axes ease toward raw keys over ~0.3s.
+- **GLSL3 cloud path for real GPUs**: capability check via WEBGL_debug_renderer_info — hardware gets GLSL3+sampler3D (Data3DTexture 64³ noise), software rasterizers keep the verified GLSL1+ALU path. Same density math.
+- **Desert wadis**: third erosion field over the Oskaran dunes (wadis + rock outcrops, depthScale 0.08, region+edge-masked). Verified visually; determinism held (107/107).
+- **Traffic yields to the player**: path-corridor brake cap (0 at 6m clearance, no-op beyond ~40m) — cars stop for you standing on the road (also visible in the photo-mode shot). 2 new tests.
+- 107/107 tests, tsc clean, build clean, CI green, 4 pushes.
+- NEXT: mirage HiZ/impostors, replay system, Tauri packaging (needs Rust toolchain), real-GPU perf sweep, audio for on-foot (footsteps), character IK when assets exist.
