@@ -109,4 +109,7 @@ Migrations: additive; `migrateN_to_N1` chain; unknown fields preserved. Integrit
 7. [x] World: terrain streaming + roads + city + sky/day-night
 8. [x] World: terrain streaming + roads + sky/day-night (city/forest/mountain/desert/coast; 14 roads; airfields flattened)
 9. [ ] Props (trees, buildings, city blocks), careers/events/economy UI (garage, mission board, map)
-10. [ ] Snow rally systems; water; aircraft; expedition; audio; character; polish; package
+10. [x] Water (ocean+ice lake) + weather visuals + props + city; audio synthesis (engine/tire/wind/aircraft)
+11. [x] AIRCRAFT flyable: aero + 4-aircraft catalog + hangar + flight HUD + flight tests (ground roll→rotate→climb→gusts)
+12. [ ] Snow rally systems (snow RENDERING + SnowField wiring); expedition contracts UI; flight challenges (gates/landing); AI traffic; character on foot; drift scoring; replay; polish; package
+13. [ ] NEXT SESSION PRIORITIES: (a) snow visual displacement + tire tracks rendering; (b) flight challenge sessions (ring gates, precision landing) + air XP; (c) delivery/recovery contract gameplay; (d) drift + hillclimb scoring; (e) settings screen + quality presets; (f) distributable packaging
