@@ -55,6 +55,10 @@ export class InputState {
   get throttleDown(): boolean { return this.pressed('KeyS'); }
   get freeLook(): boolean { return this.pressed('KeyC'); }
   get resetHeld(): boolean { return this.pressed('KeyR'); }
+  // on-foot (tank controls, camera follows heading)
+  get footForward(): number { return (this.pressed('KeyW') ? 1 : 0) - (this.pressed('KeyS') ? 1 : 0); }
+  get footTurn(): number { return (this.pressed('KeyA') ? 1 : 0) - (this.pressed('KeyD') ? 1 : 0); }
+  get sprint(): boolean { return this.pressed('ShiftLeft') || this.pressed('ShiftRight'); }
 }
 
 const ACTION_MAP: Record<string, string> = {

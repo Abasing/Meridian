@@ -35,6 +35,7 @@ import { CloudLayer } from './render/clouds';
 import { TrafficSystem, parkedCars } from './sim/traffic';
 import { TrafficRenderer } from './render/trafficMeshes';
 import { DriftSession, grade, evaluateDriftEvent, type DriftEventDef } from './sim/drift';
+import { CharacterRig } from './game/character';
 import { BenchmarkHud, type PerfProbe } from './game/benchmark';
 import {
   applyQuality, loadQuality, loadQualityFrom, saveQuality,
@@ -125,7 +126,8 @@ class Game {
   private kmSinceLastWear = 0;
 
   // aviation
-  private mode: 'drive' | 'fly' = 'drive';
+  private mode: 'drive' | 'fly' | 'foot' = 'drive';
+  private foot: CharacterRig | null = null;
   private activeAircraftId: string | null = null;
   private aircraft: AircraftEntity | null = null;
   private aircraftView: AircraftView | null = null;
@@ -202,7 +204,11 @@ class Game {
       if (a === 'pause') this.openMenu();
       if (a === 'gear') this.aircraftGearDown = !this.aircraftGearDown;
       if (a === 'photo') this.takePhoto();
-      if (a === 'exit-vehicle') this.exitFlyMode();
+      if (a === 'exit-vehicle') {
+        if (this.mode === 'fly') this.exitFlyMode();
+        else if (this.mode === 'drive') this.exitToFoot();
+        else this.enterNearbyVehicle();
+      }
     };
 
     window.addEventListener('keydown', () => this.audio.ensure(), { once: true });
@@ -342,6 +348,11 @@ class Game {
 
   /** Spawn the active profile vehicle with upgrades applied. */
   private spawnFromProfile(at?: { x: number; y: number; z: number; heading?: number }): void {
+    // garage actions while on foot: board the (possibly new) car directly
+    if (this.mode === 'foot') {
+      this.disposeFoot();
+      this.mode = 'drive';
+    }
     const owned = this.profile.vehicles[this.profile.activeVehicle];
     const base = CATALOG.get(owned.id);
     if (!base) return;
@@ -405,6 +416,47 @@ class Game {
     this.mode = 'drive';
     this.spawnFromProfile({ x: p.x, y: h + 1.2, z: p.z, heading: 0 });
     this.resume();
+  }
+
+  // ------------------------------------------------------------------ on foot
+
+  /** X while driving: park the car and step out. The body stays in the world. */
+  private exitToFoot(): void {
+    if (this.mode !== 'drive' || this.foot) return;
+    const p = this.car.position;
+    const fwd = this.car.forwardVec();
+    const heading = Math.atan2(-fwd.z, fwd.x);
+    // stand beside the driver door (left side of the car)
+    const sideX = -Math.sin(heading) * 2.1;
+    const sideZ = -Math.cos(heading) * 2.1;
+    const fx = p.x + sideX, fz = p.z + sideZ;
+    this.mode = 'foot';
+    this.foot = new CharacterRig(this.rc.scene, fx, fz, heading + Math.PI / 2);
+    this.profile.pos = { x: fx, z: fz };
+    this.resume();
+    this.flashToast('On foot — WASD walk, SHIFT run, X to get back in');
+  }
+
+  /** X while on foot: get into the parked car if close enough. */
+  private enterNearbyVehicle(): void {
+    if (this.mode !== 'foot' || !this.foot) return;
+    const fp = this.foot.position;
+    const cp = this.car.position;
+    if (Math.hypot(fp.x - cp.x, fp.z - cp.z) > 5) {
+      this.flashToast(`No vehicle nearby (car is ${Math.round(Math.hypot(fp.x - cp.x, fp.z - cp.z))}m away)`);
+      return;
+    }
+    this.disposeFoot();
+    this.mode = 'drive';
+    this.profile.pos = { x: cp.x, z: cp.z };
+    this.resume();
+    this.flashToast(`Back in the ${this.car.spec.name}`);
+  }
+
+  private disposeFoot(): void {
+    if (!this.foot) return;
+    this.foot.dispose(this.rc.scene);
+    this.foot = null;
   }
 
   private resetCar(): void {
@@ -801,7 +853,7 @@ class Game {
         wind: { speedMs: this.aircraft.telemetry.airspeedKmh / 3.6, weatherWindMs: this.weather.params.windSpeed },
       });
       this.aircraftPropAngle += (this.aircraft.cfg.jet ? 30 : 40 + this.aircraftThrottle * 120) * frameDt;
-    } else if (!paused) {
+    } else if (!paused && this.mode === 'drive') {
       this.accumulator += frameDt;
       let steps = 0;
       const input = this.simInput();
@@ -838,7 +890,23 @@ class Game {
       }
       if (steps === MAX_SUBSTEPS && this.accumulator > DT) this.accumulator = 0;
       this.physicsMs = performance.now() - phStart;
+    } else if (!paused && this.mode === 'foot' && this.foot) {
+      // on foot: character walks, car stays parked in the world
+      const dist = this.foot.step(frameDt, {
+        forward: this.input.footForward,
+        turn: this.input.footTurn,
+        sprint: this.input.sprint,
+      }, (x, z) => this.worldModel.terrainHeight(x, z));
+      void dist;
+      const fp = this.foot.position;
+      this.profile.pos = { x: fp.x, z: fp.z };
+      this.profile.playtimeS += frameDt;
+      this.traffic.update(fp.x, fp.z, frameDt, 0);
+      void this.saves?.maybeAutosave(this.profile, this.profile.playtimeS);
+    }
 
+    // drive-mode gameplay: race session, wear, tracks, contracts, drift, economy
+    if (!paused && this.mode === 'drive') {
       // race session
       if (this.race) {
         this.race.stepAI(frameDt);
@@ -963,6 +1031,14 @@ class Game {
       const t = 1 - Math.exp(-frameDt * 4);
       this.rc.camera.position.lerp(camTarget, t);
       this.rc.camera.lookAt(p.x + fwd.x * 10, p.y, p.z + fwd.z * 10);
+    } else if (this.mode === 'foot' && this.foot) {
+      const fp = this.foot.position;
+      const ch = this.foot.heading;
+      // third-person follow behind the character
+      const camTarget = new THREE.Vector3(fp.x - Math.cos(ch) * 5.2, fp.y + 2.9, fp.z + Math.sin(ch) * 5.2);
+      const t = 1 - Math.exp(-frameDt * 5);
+      this.rc.camera.position.lerp(camTarget, t);
+      this.rc.camera.lookAt(fp.x, fp.y + 1.35, fp.z);
     } else {
       this.view.update(this.car);
       this.camRig.update(frameDt, this.rc.camera, this.car);
@@ -1059,7 +1135,15 @@ class Game {
       this.fps = this.fpsFrames / this.fpsTime;
       this.fpsFrames = 0; this.fpsTime = 0;
     }
-    if (this.mode === 'fly' && this.aircraft) {
+    if (this.mode === 'foot' && this.foot) {
+      const fp = this.foot.position;
+      el('speed').textContent = '—';
+      el('gear').textContent = '🚶';
+      el('rpm-bar').style.width = '0%';
+      el('rpm-text').textContent = 'on foot · WASD walk · SHIFT run · X board';
+      el('boost').textContent = '—';
+      el('surface').textContent = this.worldModel.regionAt(fp.x, fp.z)?.name ?? 'Vantara';
+    } else if (this.mode === 'fly' && this.aircraft) {
       const f = this.aircraft.telemetry;
       el('speed').textContent = Math.round(f.airspeedKmh).toString();
       el('gear').textContent = this.aircraftGearDown ? 'GR' : 'UP';
