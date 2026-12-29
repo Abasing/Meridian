@@ -52,7 +52,7 @@ export class RaceSession {
 
   private lapLength: number;
 
-  constructor(opts: RaceOptions, seed = 777) {
+  constructor(opts: RaceOptions, _seed = 777) {
     this.event = opts.event;
     this.route = opts.route;
     this.totalLaps = opts.event.laps || 1;
