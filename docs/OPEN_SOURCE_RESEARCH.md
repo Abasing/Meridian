@@ -84,3 +84,24 @@ Both engines flipped under deliberately naive tuning — a genuine finding that 
 - `render/snowfall.ts`: SnowSystemThreeJS-style instanced flakes.
 - Saves: idb; own migrations/backups/checksum (no repo had any persistence — all ours).
 - **Not reusable (license)**: apex-drive, Jaagrav/raycast-vehicle-engine, FarazzShaikh/three-volumetric-clouds, RobertoLovece/Mountain, jsquared71/procedural-planet.
+
+
+## Session 2 additions (2026-12-30, directive: perf/procedural/atmosphere/aircraft/audio)
+
+### Large-world optimization (inspected: mirage-engine, threejs-nanites, three-virtual-geometry, threejs-game-optimization, THREE.Terrain)
+- **mirage-engine** (MIT, active): ~1,400 LOC of framework-free leaf modules usable from vanilla three — `impostor.js` (bakeImpostor hemi-octahedral atlas + lit billboard material), `hiz.js` (HiZ occlusion from previous-frame depth, 188 LOC), `chunk.js`, `simplify.js` (border-locked HLOD proxies), job queue + LRU + texture-upload budget, floating origin, world partition streamer. **Integration complexity 2/5** — adopt impostors + HiZ next session. EXCEPTION: `@miragekit/assets` is BUSL-1.1 — do not import.
+- **threejs-nanites / three-virtual-geometry**: full cluster-LOD pipelines are **WebGPU+TSL only** (WebGL2 paths are reduced demos). three-virtual-geometry is npm-installable (MIT, one-call) if we ever require WebGPU. CPU-side `dag/build.ts` from nanite-lib is MIT and framework-free if we want crack-free cluster LOD builds.
+- **threejs-game-optimization** (MIT): measured wins — near-plane dither fade (Bayer screen-door via onBeforeCompile for camera-through-walls), program reduction (avoid MeshPhysicalMaterial), static matrix freezing, KTX2 diet (VRAM 800→120MB in their scene). Complexity 1/5, adopt directly.
+- **THREE.Terrain** (MIT, active): NO erosion anywhere (roadmap pseudocode only) — validates building our own; its vertex-array generator/filter conventions ported fine.
+
+### Clouds / atmosphere / vegetation (ProceduralTerrains deep dive, leoawen, Eanpa-Sky, jorgefsb, wind-sway implementations)
+- **procedural-terrains@2.1.0** (MIT, npm): cloud system usable standalone via `procedural-terrains/clouds` + `/render` (`createClouds({renderer, world:{mode:'infinite'}, mode:'realistic'})` — no terrain needed). Slab = BackSide box, fragment raymarch 8-128 steps (compile-time defines), spatial-only dither (no TAA — they use 0.25-1x low-res render + depth-aware bilateral upscale instead), 64×64 occupancy culling grid, Hoskins hash FBM + Worley erosion in edge band only, Beer secondary sun march, adaptive quality controller. NEXT SESSION: integrate via npm.
+- **leoawen/volumetric-clouds** (MIT): pre-baked 3D texture (128³ Perlin+Worley Data3DTextures) + 44-step box raymarch + blue-noise jitter — cheaper architecture if npm coupling chafes.
+- **Eanpa-Sky** (MIT, WebGPU/TSL-only): sun-elevation-keyed palette sky + Hillaire accumulation + Beer+powder cloud lighting — the readable reference for our own palette sky.
+- **Wind sway**: ZyFou `windGLSL.js` (MIT): per-vertex aBend attribute, pow(aBend,1.5) × sin(t·speed+phase), phase = dot(instanceWorldXZ,1)·2π — WebGL-friendly, adopt for grass/foliage. three-living-trees: UNLICENSED — ideas only (height² crown bend).
+- **Their erosion** confirms our droplet+thermal bake approach (worker-safe pure function; theirs adds WebGPU compute backend).
+
+### Aircraft / audio (flight-simulator, Quintine, ParsaSla, engine-sound-synth, asset sources)
+- **jonnyleigh/flight-simulator, Quintine/flight-sim, ParsaSla/browser-flight-sim: ALL UNLICENSED** — architecture reference only, no code reuse. Quintine's stability-derivative layout + flat-plate stall decay is textbook-standard (legitimately reimplementable).
+- **engine-sound-synth** (MIT, active): 100% procedural combustion pulses scheduled on the audio clock inside an AudioWorklet, real firing orders, exhaust waveguide networks (Tube/Junction scattering), 4x oversampled tanh, TONE_PROFILES per engine, **delay-line Doppler flyby** (delayTime = d/c ramped via setValueCurveAtTime; changing delay IS the pitch shift) + air absorption 22kHz·(12/d)^0.9 + constant-power pan. Piston-specific source; jet voice = keep graph, swap pulse gen for turbine stack (shaft harmonics + fan noise + spool dynamics). **Adopted**: our `audio/flyby.ts` implements delay-line Doppler + air absorption + bearing pan (native Web Audio Doppler removed from spec — verified via MDN/W3C).
+- **Jet GLB sources**: Khronos sample assets have NO aircraft. amvlab/aircraft-models = CC-BY-4.0 airliners (174-254KB, low detail, attribution needed). fr24-3d-models = GPLv2 — AVOID. Mint.gg CC0 fighter jets (~19k tris) — provenance per-model check required. Procedural high-detail remains our primary path.

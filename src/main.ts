@@ -17,6 +17,8 @@ import { clamp, yawFor } from './sim/math';
 import { AIRCRAFT, AIRCRAFT_ECONOMY } from './sim/aircraftCatalog';
 import { AircraftEntity, type FlightInput } from './physics/aircraft';
 import { createAircraftView, type AircraftView } from './render/aircraftMesh';
+import { makeWeatheringMaps } from './render/weathering';
+import { ZENITH_FX } from './sim/aircraftCatalog';
 import { WeatherSystem } from './sim/weather';
 import { TerrainStreamer } from './world/terrain';
 import { SnowField } from './sim/snow';
@@ -89,6 +91,11 @@ class Game {
   private aircraftThrottle = 0;
   private aircraftGearDown = true;
   private aircraftPropAngle = 0;
+
+  // wingman cinematic flyby
+  private wingman: { pos: THREE.Vector3; vel: THREE.Vector3; active: boolean; nextIn: number } | null = null;
+  private wingmanView: AircraftView | null = null;
+  private wingmanWeathering = makeWeatheringMaps(0x51ce3d1, 0.8);
 
   // expedition contracts + flight challenges
   private contract: ContractSession | null = null;
@@ -752,12 +759,76 @@ class Game {
     }
     this.rc.renderer.render(this.rc.scene, this.rc.camera);
 
+    // wingman cinematic flyby: a jet passes at ~900 km/h every minute or so
+    if (!paused) this.tickWingman(frameDt);
+
     // toast fade
     const toast = document.getElementById('toast');
     if (toast && performance.now() > this.toastUntil) toast.style.opacity = '0';
 
     this.updateHud(frameDt, cp2);
   };
+
+  private tickWingman(dt: number): void {
+    const listenerPos = this.mode === 'fly' && this.aircraft
+      ? this.aircraft.position
+      : this.car.position;
+    const listener = new THREE.Vector3(listenerPos.x, listenerPos.y, listenerPos.z);
+
+    if (!this.wingman) {
+      this.wingman = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), active: false, nextIn: 20 };
+      return;
+    }
+    const wm = this.wingman;
+    if (!wm.active) {
+      wm.nextIn -= dt;
+      if (wm.nextIn <= 0) {
+        // launch a pass: start 2.5 km behind, offset to one side, 160m AGL
+        const fwd = this.car.forwardVec();
+        const sideZ = (Math.random() > 0.5 ? 1 : -1);
+        const back = new THREE.Vector3(-fwd.x, 0, -fwd.z).normalize();
+        const right = new THREE.Vector3(-fwd.z, 0, fwd.x).normalize().multiplyScalar(140 * sideZ);
+        const speed = 250; // ~900 km/h
+        wm.pos.set(
+          listener.x + back.x * 2600 + right.x,
+          0,
+          listener.z + back.z * 2600 + right.z,
+        );
+        wm.pos.y = Math.max(this.worldModel.terrainHeight(wm.pos.x, wm.pos.z) + 160, 200);
+        wm.vel.set(fwd.x * speed, 0, fwd.z * speed);
+        wm.active = true;
+        if (!this.wingmanView) {
+          this.wingmanView = createAircraftView(ZENITH_FX, 0x9aa2ad, this.wingmanWeathering);
+          this.rc.scene.add(this.wingmanView.root);
+        }
+        this.wingmanView.root.visible = true;
+      }
+      return;
+    }
+    // active pass
+    wm.pos.addScaledVector(wm.vel, dt);
+    const ground = this.worldModel.terrainHeight(wm.pos.x, wm.pos.z);
+    wm.pos.y = Math.max(ground + 150, wm.pos.y);
+    const ahead = new THREE.Vector3(wm.pos.x - listener.x, 0, wm.pos.z - listener.z);
+    const behind = ahead.dot(new THREE.Vector3(wm.vel.x, 0, wm.vel.z).normalize()) < 0;
+    if (wm.pos.distanceTo(listener) > 3600 || (!behind && ahead.length() > 2600)) {
+      wm.active = false;
+      wm.nextIn = 45 + Math.random() * 40;
+      if (this.wingmanView) this.wingmanView.root.visible = false;
+      return;
+    }
+    if (this.wingmanView) {
+      const heading = Math.atan2(-wm.vel.z, wm.vel.x);
+      this.wingmanView.updateKinematic(wm.pos.x, wm.pos.y, wm.pos.z, heading);
+    }
+    // spatial audio: relative position/velocity to listener
+    const relPos = new THREE.Vector3(wm.pos.x - listener.x, wm.pos.y - listener.y, wm.pos.z - listener.z);
+    this.audio.updateFlyby(
+      { x: relPos.x, y: relPos.y, z: relPos.z },
+      { x: wm.vel.x, y: 0, z: wm.vel.z },
+      0.85,
+    );
+  }
 
   private updateHud(frameDt: number, pos: { x: number; y: number; z: number }): void {
     this.fpsFrames++;

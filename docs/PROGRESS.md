@@ -2,6 +2,14 @@
 
 Newest first. Keep concise. Push with code.
 
+## 2026-12-30 — Session 2 (optimization + fidelity directive)
+
+- **Erosion mountains shipped**: droplet hydraulic + talus thermal + rocky detail re-injection (321×161 grid, deterministic, 0.5s build). THREE bugs fixed en route: deposit wrote origin-height into arrival cell; deposit amount went negative and zeroed cells; cliff capacity uncapped stripped mountains. Valleys carve ~45m at depthScale 0.1.
+- **Cinematic wingman flyby**: AI jet passes at 250 m/s (~900 km/h) every ~60s w/ delay-line Doppler spatial audio (delayTime=d/c, air absorption 22kHz·(12/d)^0.9, bearing pan — native Web Audio Doppler removed from spec, verified).
+- **Procedural weathering**: per-aircraft canvas maps (scratches alter roughness, panel lines, rivets, exhaust streaks, oil, edge dust) as roughness+albedo overlays.
+- Research: 15 more repos source-inspected (mirage-engine MIT leaf modules flagged for adoption; nanite repos WebGPU-only; engine-sound-synth MIT Doppler adopted; no aircraft in Khronos samples; CC0 jets located).
+- NEXT SESSION: volumetric clouds via `procedural-terrains/clouds` npm (integration path documented); mirage-engine impostors+HiZ; detailed flagship mesh; settings/quality presets; benchmark scenes.
+
 ## 2026-12-30 — Session 1
 
 - **All three careers LIVE and verified**: GROUND (races/rallies/garage/upgrades), AIR (flyable aircraft, gate runs, precision landing, hangar), EXPEDITION (delivery/recovery/photo contracts with objective HUD, discoveries, journal). Contracts + flight challenges wired with payouts into one economy.

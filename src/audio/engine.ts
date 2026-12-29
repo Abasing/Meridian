@@ -6,6 +6,7 @@
 
 import type { Drivetrain } from '../sim/engine';
 import { clamp } from '../sim/math';
+import { FlybyVoice } from './flyby';
 
 export interface EngineAudioParams {
   /** base firing frequency multiplier (rotary ~1.8, big V8 ~0.55). */
@@ -252,6 +253,7 @@ export class AudioSystem {
   private tireVoice: TireVoice | null = null;
   private windVoice: WindVoice | null = null;
   private aircraftVoice: AircraftVoice | null = null;
+  private flybyVoice: FlybyVoice | null = null;
   enabled = true;
 
   /** Must be called from a user-gesture handler. Never throws — environments
@@ -269,6 +271,7 @@ export class AudioSystem {
       this.tireVoice = new TireVoice(this.ctx, this.master);
       this.windVoice = new WindVoice(this.ctx, this.master);
       this.aircraftVoice = new AircraftVoice(this.ctx, this.master);
+      this.flybyVoice = new FlybyVoice(this.ctx, this.master);
     } catch {
       // audio unavailable — game continues silently
       this.ctx = null;
@@ -279,6 +282,12 @@ export class AudioSystem {
     if (!this.ctx) return;
     this.engineVoice?.dispose();
     this.engineVoice = new EngineVoice(this.ctx, this.master!, params);
+  }
+
+  updateFlyby(relPos: { x: number; y: number; z: number }, relVel: { x: number; y: number; z: number }, spool: number): void {
+    if (!this.ctx || !this.enabled || !this.flybyVoice) return;
+    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    this.flybyVoice.update(relPos, relVel, spool);
   }
 
   updateGame(dt: number, state: {

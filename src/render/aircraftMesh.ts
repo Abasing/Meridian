@@ -3,11 +3,14 @@
 // propeller (or jet nacelle), canopy, landing gear with retract animation.
 
 import * as THREE from 'three';
+import type { Texture } from 'three';
 import type { AircraftConfig } from '../sim/aero';
 
 export interface AircraftView {
   root: THREE.Group;
   update(x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number, propAngle: number, gearT: number): void;
+  /** Kinematic placement for AI/wingman aircraft. */
+  updateKinematic(x: number, y: number, z: number, headingRad: number): void;
   dispose(): void;
 }
 
@@ -27,9 +30,13 @@ function taperedWing(span: number, chordRoot: number, chordTip: number, thicknes
   return shape;
 }
 
-export function createAircraftView(cfg: AircraftConfig, paint = 0xdfe3e8): AircraftView {
+export function createAircraftView(cfg: AircraftConfig, paint = 0xdfe3e8,
+  weathering?: { roughnessMap: Texture; map: Texture }): AircraftView {
   const root = new THREE.Group();
-  const skin = new THREE.MeshStandardMaterial({ color: paint, metalness: 0.35, roughness: 0.4 });
+  const skin = new THREE.MeshStandardMaterial({
+    color: paint, metalness: 0.35, roughness: 0.4,
+    roughnessMap: weathering?.roughnessMap, map: weathering?.map,
+  });
   const accent = new THREE.MeshStandardMaterial({ color: 0x2f5fa8, metalness: 0.3, roughness: 0.5 });
   const glass = new THREE.MeshStandardMaterial({ color: 0x0d1b28, metalness: 0.9, roughness: 0.1, transparent: true, opacity: 0.85 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x181a1e, metalness: 0.5, roughness: 0.6 });
@@ -112,15 +119,25 @@ export function createAircraftView(cfg: AircraftConfig, paint = 0xdfe3e8): Aircr
   }
   root.add(gear);
 
+  let propSpin = 0;
   return {
     root,
     update(x, y, z, qx, qy, qz, qw, propAngle, gearT) {
+      propSpin = propAngle;
       root.position.set(x, y, z);
       root.quaternion.set(qx, qy, qz, qw);
       propGroup.rotation.x = propAngle;
       gear.visible = gearT > 0.05;
       gear.scale.set(1, gearT, 1);
       gear.position.y = (1 - gearT) * 0.9;
+    },
+    updateKinematic(x: number, y: number, z: number, headingRad: number) {
+      propSpin += 0.9; // idle spin for AI aircraft
+      root.position.set(x, y, z);
+      root.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), headingRad);
+      propGroup.rotation.x = propSpin;
+      gear.visible = true;
+      gear.scale.set(1, 1, 1);
     },
     dispose() {
       root.traverse((o) => {
