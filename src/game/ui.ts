@@ -429,13 +429,17 @@ export class UI {
     }
   }
 
-  renderResults(data: { eventName: string; position: number; total: number; timeMs: number; credits: number; xp: number; rep: number; newRecord: boolean }): void {
+  renderResults(data: { eventName: string; position: number; total: number; timeMs: number; credits: number; xp: number; rep: number; newRecord: boolean; scoreLine?: string }): void {
     this.show('results');
-    const p = this.panel('RACE COMPLETE', data.eventName);
+    const p = this.panel(data.scoreLine ? 'DRIFT RUN COMPLETE' : 'RACE COMPLETE', data.eventName);
     const mins = Math.floor(data.timeMs / 60000);
     const secs = ((data.timeMs % 60000) / 1000).toFixed(2);
-    this.row(p, `<div class="t">Position</div><div class="ui-money">P${data.position} / ${data.total}</div>`);
-    this.row(p, `<div class="t">Time</div><div>${mins}:${secs}</div>`);
+    if (data.scoreLine) {
+      this.row(p, `<div class="t">Score</div><div class="ui-money">${data.scoreLine}</div>`);
+    } else {
+      this.row(p, `<div class="t">Position</div><div class="ui-money">P${data.position} / ${data.total}</div>`);
+      this.row(p, `<div class="t">Time</div><div>${mins}:${secs}</div>`);
+    }
     this.row(p, `<div class="t">Rewards</div><div class="ui-money">+₡${data.credits.toLocaleString()} · +${data.xp} XP · +${data.rep} rep</div>`);
     if (data.newRecord) this.row(p, `<div class="t" style="color:#e0a13a">New personal record!</div><div></div>`);
     const r = this.row(p, `<div></div>`);

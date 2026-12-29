@@ -34,7 +34,7 @@ import { SaveManager } from './sim/save';
 import { CloudLayer } from './render/clouds';
 import { TrafficSystem, parkedCars } from './sim/traffic';
 import { TrafficRenderer } from './render/trafficMeshes';
-import { DriftSession, grade } from './sim/drift';
+import { DriftSession, grade, evaluateDriftEvent, type DriftEventDef } from './sim/drift';
 import { BenchmarkHud, type PerfProbe } from './game/benchmark';
 import {
   applyQuality, loadQuality, loadQualityFrom, saveQuality,
@@ -114,6 +114,8 @@ class Game {
   private drift = new DriftSession();
   private driftHud: HTMLDivElement | null = null;
   private lastDriftBank = 0;
+  private driftEvent: EventDef | null = null;
+  private driftTimerS = 0;
 
   // career + persistence
   private profile: Profile = freshProfile();
@@ -130,6 +132,7 @@ class Game {
   private aircraftThrottle = 0;
   private aircraftGearDown = true;
   private aircraftPropAngle = 0;
+  private playerAircraftWeathering: ReturnType<typeof makeWeatheringMaps> | null = null;
 
   // wingman cinematic flyby
   private wingman: { pos: THREE.Vector3; vel: THREE.Vector3; active: boolean; nextIn: number } | null = null;
@@ -373,7 +376,12 @@ class Game {
     const px = af.center.x - Math.sin(af.heading) * af.lengthM * 0.35;
     const pz = af.center.y - Math.cos(af.heading) * af.lengthM * 0.35;
     this.aircraft = new AircraftEntity(this.world, cfg, { x: px, y: elev + 2.55, z: pz, heading: yaw });
-    this.aircraftView = createAircraftView(cfg, 0xdfe3e8);
+    // service-history weathering: per-aircraft seed keeps wear patterns distinct
+    this.playerAircraftWeathering = makeWeatheringMaps(
+      (0x51ce3d1 + id.split('').reduce((a, c) => a * 31 + c.charCodeAt(0), 7)) >>> 0,
+      0.55,
+    );
+    this.aircraftView = createAircraftView(cfg, 0xdfe3e8, this.playerAircraftWeathering);
     this.rc.scene.add(this.aircraftView.root);
     this.resume();
     this.flashToast(`${cfg.name} — Meridian Intl. Full throttle (W), rotate at speed (↑).`);
@@ -408,6 +416,63 @@ class Game {
   // ------------------------------------------------------------------ racing
 
   private startEvent(event: EventDef): void {
+    if (event.type === 'drift') this.startDriftEvent(event);
+    else this.startRaceEvent(event);
+  }
+
+  private startDriftEvent(event: EventDef): void {
+    const road = this.worldModel.roads.get(event.routeId);
+    if (!road) return;
+    this.driftEvent = event;
+    this.drift = new DriftSession();
+    this.lastDriftBank = 0;
+    this.driftTimerS = event.durationS ?? 75;
+    const s0 = road.spline.length * 0.3;
+    const p = road.spline.pointAt(s0);
+    const heading = yawFor(road.spline.tangentAt(s0).x, road.spline.tangentAt(s0).y);
+    const spacing = road.spline.length / Math.max(1, road.spline.sampleCount - 1);
+    const elev = road.elev[Math.min(road.elev.length - 1, Math.round(s0 / spacing))];
+    this.spawnFromProfile({ x: p.x, y: elev + 1.1, z: p.y, heading });
+    this.resume();
+    this.ui.showRaceHud();
+    this.flashToast(`${event.name}: ${event.targetScore} pts in ${event.durationS}s. Slide!`);
+  }
+
+  private finishDriftEvent(): void {
+    const event = this.driftEvent!;
+    this.drift.finish();
+    const def: DriftEventDef = {
+      id: event.id, name: event.name,
+      targetScore: event.targetScore ?? 1000,
+      rewardTier: event.rewardTier,
+    };
+    const res = evaluateDriftEvent(this.drift, def);
+    if (res.passed) {
+      this.profile.credits += res.credits;
+      addXp(this.profile, 'ground', res.xp);
+      addReputation(this.profile, 'racer', Math.round(res.xp * 0.6));
+      applyWear(this.profile.vehicles[this.profile.activeVehicle], 6, 1.4);
+    }
+    const prev = this.profile.records[event.id];
+    const score = Math.round(this.drift.total);
+    const newRecord = !prev || score > prev.bestTimeMs;
+    if (newRecord && score > 0) {
+      this.profile.records[event.id] = { bestTimeMs: score, bestPos: res.passed ? 1 : 0 };
+    }
+    void this.persist();
+    this.ui.hideRaceHud();
+    this.ui.renderResults({
+      eventName: event.name,
+      position: res.passed ? 1 : 0, total: 1, timeMs: Math.round((event.durationS ?? 75) * 1000),
+      credits: res.passed ? res.credits : 0, xp: res.passed ? res.xp : 0, rep: res.passed ? Math.round(res.xp * 0.6) : 0,
+      newRecord,
+      scoreLine: `${score} pts · target ${def.targetScore} · grade ${grade(score)}${res.passed ? ' · PASSED' : ' · FAILED'}`,
+    });
+    this.screen = 'results';
+    this.driftEvent = null;
+  }
+
+  private startRaceEvent(event: EventDef): void {
     const road = this.worldModel.roads.get(event.routeId);
     if (!road) return;
     this.raceEvent = event;
@@ -820,7 +885,15 @@ class Game {
         slipAngleDeg: this.car.telemetry.slipAngle,
         surfaceGrip: driftGrip,
       });
-      if (this.drift.total > bankedBefore && this.drift.total > this.lastDriftBank) {
+      if (this.driftEvent) {
+        this.driftTimerS -= frameDt;
+        this.ui.updateRaceHud({
+          phase: 'racing', countdown: 0,
+          pos: 1, total: 1, lap: 1, laps: 1,
+          timeMs: Math.max(0, this.driftTimerS) * 1000,
+        });
+        if (this.driftTimerS <= 0) this.finishDriftEvent();
+      } else if (this.drift.total > bankedBefore && this.drift.total > this.lastDriftBank) {
         this.lastDriftBank = this.drift.total;
         const rec = this.profile.records['drift_freeroam'];
         if (!rec || this.lastDriftBank > rec.bestTimeMs) {

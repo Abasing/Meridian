@@ -214,6 +214,9 @@ export interface EventDef {
   rewardTier: 1 | 2 | 3 | 4;
   licenseReq: 'none' | 'street' | 'racing' | 'rally' | 'drift' | 'air_student' | 'air_private';
   description: string;
+  /** drift events: score to beat within durationS */
+  targetScore?: number;
+  durationS?: number;
 }
 
 export const EVENTS: readonly EventDef[] = [
@@ -224,6 +227,8 @@ export const EVENTS: readonly EventDef[] = [
   { id: 'snow_rally', name: 'Cinderpeak Snow Rally', type: 'rally', routeId: 'rally_snow', laps: 1, aiCount: 5, rewardTier: 3, licenseReq: 'rally', description: 'Point-to-point on compacted snow. Studs recommended.' },
   { id: 'desert_rally', name: 'Oskaran Desert Dash', type: 'rally', routeId: 'rally_desert', laps: 1, aiCount: 5, rewardTier: 3, licenseReq: 'rally', description: 'Sand, heat, and very long corners.' },
   { id: 'coast_drag', name: 'Aldermere Drag Nights', type: 'drag', routeId: 'drag', laps: 1, aiCount: 1, rewardTier: 1, licenseReq: 'street', description: 'Straight-line duel on the strip.' },
+  { id: 'dock_drift', name: 'Dockside Drift Trials', type: 'drift', routeId: 'city_main', laps: 0, aiCount: 0, rewardTier: 1, licenseReq: 'drift', targetScore: 1500, durationS: 75, description: 'Chain slides through the docks within 75 seconds. Clean runs pay a bonus.' },
+  { id: 'pass_drift', name: 'Pass Touge Drift', type: 'drift', routeId: 'n_pass', laps: 0, aiCount: 0, rewardTier: 3, licenseReq: 'drift', targetScore: 4500, durationS: 90, description: 'Mountain touge. Long linked corners — keep the angle alive.' },
   { id: 'cinder_hillclimb', name: 'Cinderpeak Hillclimb', type: 'hillclimb', routeId: 'hillclimb', laps: 1, aiCount: 0, rewardTier: 2, licenseReq: 'racing', description: 'Against the clock, up the mountain.' },
   { id: 'dune_endurance', name: 'Dunes Endurance', type: 'offroad', routeId: 'e_desert', laps: 1, aiCount: 4, rewardTier: 3, licenseReq: 'none', description: 'Full-length desert crossing against the field.' },
   { id: 'lake_gp', name: 'Vetrost Ice GP', type: 'circuit', routeId: 'lake_road', laps: 3, aiCount: 5, rewardTier: 3, licenseReq: 'rally', description: 'Three laps around the frozen lake. Bring courage.' },
