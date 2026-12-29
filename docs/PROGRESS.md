@@ -42,3 +42,7 @@ Newest first. Keep concise. Push with code.
 - **SW lesson**: cache-first navigation shadowed a new build's index.html (stale-bundle confusion during debugging); SW now network-first for navigations.
 - Tests: 105/105 (94 after drift agent, 105 after traffic agent; agents added 22 tests). tsc clean, build clean. 3 pushes.
 - NEXT SESSION: aircraft weathering maps on player aircraft + wingman (maps exist, apply consistently), mirage-engine HiZ/impostor adoption, erosion for forest hills + desert, drift EVENTS on the events board (sim ready, needs worldgen defs + UI), on-foot character, Tauri packaging, real-GPU perf sweep.
+
+- **Follow-up (same session): drift EVENTS live** — 2 events (Dockside Drift Trials, Pass Touge Drift) with targetScore/durationS on EventDef, 'drift' license gating, full flow (spawn → timer HUD → DriftSession from telemetry → evaluateDriftEvent → results screen with score/grade/PASSED line → payouts + records). Browser-verified end-to-end (grade C PASSED, +₡971/+140XP/+84rep, new record).
+- **Player-aircraft weathering** applied per-aircraft (seed from id); wingman keeps its own.
+- **Verdanwood erosion** — gentle hydraulic+thermal pass over the forest rect (gullies not canyons; depthScale 0.05 vs Cinderpeak 0.1), region+edge-masked blend, deterministic (105/105 incl. worldgen determinism). Forest hills verified in-browser.

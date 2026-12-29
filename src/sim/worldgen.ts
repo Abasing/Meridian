@@ -397,6 +397,17 @@ export class WorldModel {
     // continental base
     let h = 10 + fbm2D(WORLD_SEED, x * 0.00035, z * 0.00035, 4) * 55;
 
+    // Verdanwood: erosion-carved hills inside the forest rect, blended by
+    // region distance AND rect-edge fade (masks where city/coast terms would
+    // disagree with the eroded field)
+    if (this.erosionForest.inside(x, z)) {
+      const dfv = Math.hypot(x - (-2600), z - 900);
+      const fm = smoothStep(clamp01((1500 - dfv) / 500));
+      const edge = Math.min(x - (-4500), -700 - x, z - (-1000), 2800 - z);
+      const t = fm * clamp01(edge / 200) * 0.85;
+      if (t > 0.001) h = lerp(h, this.erosionForest.sample(x, z), t);
+    }
+
     // city plateau
     const dc = Math.hypot(x, z);
     const cityBlend = 1 - smoothStep(clamp01((dc - 1100) / 500));
@@ -461,6 +472,17 @@ export class WorldModel {
     depositionRate: 0.14, evaporate: 0.02, gravity: 4, maxDropletLifetime: 42,
     thermalPasses: 6, talusAngle: 0.9, thermalStrength: 0.09, seed: 0x4d4552, depthScale: 0.1,
   }, (x, z) => this.mountainAnalytic(x, z));
+
+  // Verdanwood forest hills: GENTLE erosion (gullies + light talus, not
+  // canyons) over the forest rect. Heightfn replicates the continental base
+  // exactly; region blend masks the rect edges where city/coast influence
+  // would disagree with the sampled field.
+  private erosionForest = new ErosionField({
+    minX: -4500, minZ: -1000, maxX: -700, maxZ: 2800, resolution: 256,
+    droplets: 30000, inertia: 0.06, capacityFactor: 1.0, erosionRate: 0.04,
+    depositionRate: 0.18, evaporate: 0.03, gravity: 4, maxDropletLifetime: 36,
+    thermalPasses: 3, talusAngle: 1.1, thermalStrength: 0.06, seed: 0x56414e, depthScale: 0.05,
+  }, (x, z) => 10 + fbm2D(WORLD_SEED, x * 0.00035, z * 0.00035, 4) * 55);
 
   /**
    * Final terrain height INCLUDING road/airfield flattening.
