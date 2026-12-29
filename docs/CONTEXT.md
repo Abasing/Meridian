@@ -111,5 +111,7 @@ Migrations: additive; `migrateN_to_N1` chain; unknown fields preserved. Integrit
 9. [ ] Props (trees, buildings, city blocks), careers/events/economy UI (garage, mission board, map)
 10. [x] Water (ocean+ice lake) + weather visuals + props + city; audio synthesis (engine/tire/wind/aircraft)
 11. [x] AIRCRAFT flyable: aero + 4-aircraft catalog + hangar + flight HUD + flight tests (ground roll→rotate→climb→gusts)
-12. [ ] Snow rally systems (snow RENDERING + SnowField wiring); expedition contracts UI; flight challenges (gates/landing); AI traffic; character on foot; drift scoring; replay; polish; package
+12. [x] Snow systems wired end-to-end: SnowField grip + wheel compaction + blizzard accumulation + persistent track ribbons; VERIFIED driving Cinderpeak (fresh 1.00→0.00 in wheel path)
+13. [ ] NEXT: expedition contracts gameplay (delivery/recovery/photo), flight challenges (gates/landing), AI traffic, character on foot, drift scoring, settings screen, packaging
+14. [ ] KNOWN ISSUES to sweep: (a) trimesh colliders double the static-body memory — watch perf; (b) road ribbons still can float at LOD boundaries on steep slopes (visual only); (c) AI opponents need spec variety; (d) flight input needs smooth analog ramping
 13. [ ] NEXT SESSION PRIORITIES: (a) snow visual displacement + tire tracks rendering; (b) flight challenge sessions (ring gates, precision landing) + air XP; (c) delivery/recovery contract gameplay; (d) drift + hillclimb scoring; (e) settings screen + quality presets; (f) distributable packaging
