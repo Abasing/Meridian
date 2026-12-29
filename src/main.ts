@@ -19,6 +19,8 @@ import { AircraftEntity, type FlightInput } from './physics/aircraft';
 import { createAircraftView, type AircraftView } from './render/aircraftMesh';
 import { WeatherSystem } from './sim/weather';
 import { TerrainStreamer } from './world/terrain';
+import { SnowField } from './sim/snow';
+import { TrackRenderer } from './world/tracks';
 import { RoadRenderer } from './world/roads';
 import { PropsWorld } from './world/props';
 import { WeatherFx } from './render/weatherFx';
@@ -65,6 +67,10 @@ class Game {
   private water!: WaterRenderer;
   private props!: PropsWorld;
   private audio = new AudioSystem();
+  private snowField!: SnowField;
+  private tracks!: TrackRenderer;
+  private lastTrackPos: { x: number; z: number } | null = null;
+  private snowAccum = 0;
 
   // career + persistence
   private profile: Profile = freshProfile();
@@ -100,6 +106,10 @@ class Game {
     this.props.build();
     this.weatherFx = new WeatherFx(this.rc.scene, this.rc.scene.fog as THREE.Fog);
     this.water = new WaterRenderer(this.rc.scene, 0, 612);
+    // persistent snow over the Cinderpeak region (physics grip + visual tracks)
+    this.snowField = new SnowField({ minX: -2600, minZ: 1800, maxX: 1800, maxZ: 4000, cellSize: 4 });
+    this.snowField.addSnowfall(0.16, 0x51ce3d1n);
+    this.tracks = new TrackRenderer(this.rc.scene);
 
     // --- profile: load or create
     this.saves = await SaveManager.create();
@@ -345,6 +355,33 @@ class Game {
 
   // ------------------------------------------------------------------ discoveries
 
+  /** Lay persistent track ribbons on snow/sand/dirt/mud surfaces. */
+  private emitTracks(): void {
+    const p = this.car.position;
+    const h = this.worldModel.terrainHeight(p.x, p.z);
+    const surface = this.worldModel.surfaceAt(p.x, p.z, h);
+    const deformable = surface === SurfaceType.FreshSnow || surface === SurfaceType.PackedSnow ||
+      surface === SurfaceType.Sand || surface === SurfaceType.Dirt || surface === SurfaceType.Mud ||
+      surface === SurfaceType.Gravel || this.snowField.sample(p.x, p.z).depth > 0.01;
+    if (!deformable || this.car.telemetry.speedKmh < 2 || this.car.telemetry.wheelContacts < 2) {
+      this.lastTrackPos = null;
+      this.tracks.resetTrail();
+      return;
+    }
+    if (this.lastTrackPos && Math.hypot(p.x - this.lastTrackPos.x, p.z - this.lastTrackPos.z) > 0.35) {
+      const snowDepth = this.snowField.sample(p.x, p.z).depth;
+      const col: [number, number, number] = surface === SurfaceType.Sand
+        ? [0.55, 0.47, 0.33]
+        : snowDepth > 0.01 ? [0.62, 0.67, 0.74]   // compacted snow ruts
+        : surface === SurfaceType.Mud ? [0.22, 0.17, 0.12]
+        : [0.30, 0.26, 0.20];
+      this.tracks.addSegment(p.x, h, p.z, col, this.car.spec.halfExtents.z * 0.72);
+      this.lastTrackPos = { x: p.x, z: p.z };
+    } else if (!this.lastTrackPos) {
+      this.lastTrackPos = { x: p.x, z: p.z };
+    }
+  }
+
   private checkDiscoveries(): void {
     const p = this.car.position;
     for (const d of DISCOVERIES) {
@@ -449,9 +486,27 @@ class Game {
         const st = makeSurfaceState(this.worldModel.surfaceAt(cp.x, cp.z, h));
         st.wetness = this.weather.wetness;
         st.temperatureC = this.weather.params.temperatureC;
+        // snow field feeds grip: depth + fresh fraction under the car
+        const snowSample = this.snowField.sample(cp.x, cp.z);
+        if (snowSample.depth > 0.005 && st.base !== SurfaceType.Concrete) {
+          st.snowDepthM = snowSample.depth;
+          st.freshFraction = snowSample.fresh;
+        }
         this.car.setSurfaceState(st);
         this.car.step(DT, input);
         this.world.step();
+        // wheel-by-wheel snow compaction + persistent track ribbons
+        const snowOnRoad = snowSample.depth > 0.005;
+        if (snowOnRoad || this.car.wheelState(0).contact) {
+          for (let wi = 0; wi < 4; wi++) {
+            const ws = this.car.wheelState(wi);
+            if (!ws.contact) continue;
+            const worldQ = new THREE.Quaternion(this.car.rotationQuat.x, this.car.rotationQuat.y, this.car.rotationQuat.z, this.car.rotationQuat.w);
+            const local = new THREE.Vector3(ws.conn.x, ws.conn.y - ws.suspLen - ws.radius + 0.05, ws.conn.z).applyQuaternion(worldQ);
+            const wx = cp.x + local.x, wz = cp.z + local.z;
+            if (snowOnRoad) this.snowField.wheelRoll(wx, wz, this.car.spec.massKg / 4, this.car.telemetry.slipRatio * 0.5);
+          }
+        }
         this.accumulator -= DT;
         steps++;
       }
@@ -487,6 +542,7 @@ class Game {
         this.kmSinceLastWear = 0;
       }
 
+      this.emitTracks();
       this.checkDiscoveries();
       this.profile.playtimeS += frameDt;
       void this.saves?.maybeAutosave(this.profile, this.profile.playtimeS);
@@ -502,6 +558,11 @@ class Game {
     const biome = this.worldModel.biomeClassAt(cp2.x, cp2.z);
     const carAlt = this.worldModel.terrainHeight(cp2.x, cp2.z);
     const wSample = this.weather.step(paused ? 0 : frameDt, biome, carAlt, this.worldTimeH);
+    if (!paused && wSample.snowfallRateMPerHour > 0 && carAlt > 350) {
+      // live accumulation in the mountains during blizzards
+      this.snowAccum += wSample.snowfallRateMPerHour * (frameDt / 3600);
+      if (this.snowAccum > 0.008) { this.snowField.addSnowfall(this.snowAccum, 0x51ce3d1n); this.snowAccum = 0; }
+    }
     const hh = Math.floor(this.worldTimeH), mm = Math.floor((this.worldTimeH % 1) * 60);
     el('clock').textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ${wSample.temperatureC.toFixed(0)}°C · ${wSample.precipRate > 0.3 ? (wSample.temperatureC <= 1 ? 'SNOW' : 'RAIN') : 'CLEAR'}`;
 

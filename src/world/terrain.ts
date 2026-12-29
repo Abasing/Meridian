@@ -12,9 +12,7 @@ const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 import { SurfaceType } from '../sim/surface';
 
 export const CHUNK_SIZE = 256;
-const LOD0_RES = 32; // near
-const LOD1_RES = 16;
-const LOD2_RES = 8;
+const LOD0_RES = 32; // shared sampling grid for every LOD
 const LOD0_RADIUS = 3;   // chunks (in chunk units)
 const LOD1_RADIUS = 6;
 const LOD2_RADIUS = 10;
@@ -40,6 +38,9 @@ interface Chunk {
   cz: number;
   mesh: THREE.Mesh;
   lod: number;
+  /** shared-grid geometry kept for the physics trimesh (exact visual match). */
+  triVerts?: Float32Array;
+  triIdx?: Uint32Array;
   physics: { body: RAPIER.RigidBody; collider: RAPIER.Collider; stage: number; pending: null | (() => void) } | null;
 }
 
@@ -99,14 +100,17 @@ export class TerrainStreamer {
   }
 
   private buildChunk(cx: number, cz: number, lod: number): void {
-    const res = lod === 0 ? LOD0_RES : lod === 1 ? LOD1_RES : LOD2_RES;
+    // ALL LODs sample the SAME coarse grid so neighboring chunks of different
+    // LOD share identical edge vertices — no cracks, no floating slabs.
+    // Lower LODs simply decimate the shared grid.
+    const res = LOD0_RES;
     const step = CHUNK_SIZE / res;
+    const lodStep = Math.pow(2, lod);
     const x0 = cx * CHUNK_SIZE, z0 = cz * CHUNK_SIZE;
-    const count = res + 1;
+    const count = LOD0_RES + 1;
     const positions = new Float32Array(count * count * 3);
     const colors = new Float32Array(count * count * 3);
     const heights = new Float32Array(count * count);
-
     for (let iz = 0; iz < count; iz++) {
       for (let ix = 0; ix < count; ix++) {
         const wx = x0 + ix * step, wz = z0 + iz * step;
@@ -118,8 +122,8 @@ export class TerrainStreamer {
         const base = SURFACE_COLORS[surface] ?? [0.35, 0.4, 0.28];
         let r = base[0], g = base[1], b = base[2];
         // slope from the sampled grid (no extra height queries)
-        const hx = heights[iz * count + Math.min(res, ix + 1)];
-        const hz = heights[Math.min(res, iz + 1) * count + ix];
+        const hx = heights[iz * count + Math.min(LOD0_RES, ix + 1)];
+        const hz = heights[Math.min(LOD0_RES, iz + 1) * count + ix];
         const slope = Math.hypot(hx - h, hz - h) / step;
         if (slope > 0.5 && surface !== SurfaceType.FreshSnow) {
           const rock = [0.44, 0.42, 0.40];
@@ -135,10 +139,27 @@ export class TerrainStreamer {
       }
     }
 
+    // build the decimated arrays for this LOD from the shared grid
+    const stride = lodStep;
+    const vc = Math.floor(LOD0_RES / stride) + 1;
+    const p2 = new Float32Array(vc * vc * 3);
+    const c2 = new Float32Array(vc * vc * 3);
+    for (let iz = 0; iz < vc; iz++) {
+      for (let ix = 0; ix < vc; ix++) {
+        const src = (iz * stride * (LOD0_RES + 1) + ix * stride);
+        p2[(iz * vc + ix) * 3] = positions[src * 3];
+        p2[(iz * vc + ix) * 3 + 1] = positions[src * 3 + 1];
+        p2[(iz * vc + ix) * 3 + 2] = positions[src * 3 + 2];
+        c2[(iz * vc + ix) * 3] = colors[src * 3];
+        c2[(iz * vc + ix) * 3 + 1] = colors[src * 3 + 1];
+        c2[(iz * vc + ix) * 3 + 2] = colors[src * 3 + 2];
+      }
+    }
     const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geom.setIndex(this.getIndices(res));
+    geom.setAttribute('position', new THREE.BufferAttribute(p2, 3));
+    geom.setAttribute('color', new THREE.BufferAttribute(c2, 3));
+    const idx = this.getIndices(vc - 1);
+    geom.setIndex(idx);
     geom.computeVertexNormals();
     geom.computeBoundingSphere();
 
@@ -149,6 +170,11 @@ export class TerrainStreamer {
     this.scene.add(mesh);
 
     const chunk: Chunk = { cx, cz, mesh, lod, physics: null };
+    // physics trimesh = the exact LOD0 render mesh (world-space vertices)
+    if (lod === 0) {
+      chunk.triVerts = p2;
+      chunk.triIdx = new Uint32Array((idx as THREE.BufferAttribute).array as Uint32Array);
+    }
     this.chunks.set(`${cx},${cz}`, chunk);
   }
 
@@ -200,25 +226,16 @@ export class TerrainStreamer {
 
   private ensureChunkPhysics(chunk: Chunk): void {
     if (chunk.physics) return;
-    const res = LOD0_RES; // physics always at high res for near chunks
-    // stage frames: 1 = create (deferred), avoids same-frame spikes
+    // staged swap: defer creation one frame to avoid same-frame spikes
     chunk.physics = { body: null as unknown as RAPIER.RigidBody, collider: null as unknown as RAPIER.Collider, stage: 1, pending: () => {
-      const count = res + 1;
-      const heights = new Float32Array(count * count);
-      const step = CHUNK_SIZE / res;
-      for (let iz = 0; iz < count; iz++) {
-        for (let ix = 0; ix < count; ix++) {
-          heights[iz * count + ix] = this.worldModel.terrainHeight(
-            chunk.cx * CHUNK_SIZE + ix * step, chunk.cz * CHUNK_SIZE + iz * step);
-        }
+      if (!chunk.triVerts || !chunk.triIdx) {
+        // rare: LOD>0 chunk got in range before its LOD0 rebuild — defer
+        chunk.physics!.stage = 1;
+        return;
       }
-      // Rapier heightfield: heights along +x then +z, scaled by (size, 1, size)
-      const body = this.rapierWorld.createRigidBody(
-        this.rapier.RigidBodyDesc.fixed().setTranslation(
-          chunk.cx * CHUNK_SIZE, 0, chunk.cz * CHUNK_SIZE));
+      const body = this.rapierWorld.createRigidBody(this.rapier.RigidBodyDesc.fixed());
       const collider = this.rapierWorld.createCollider(
-        this.rapier.ColliderDesc.heightfield(res, res, heights, { x: CHUNK_SIZE, y: 1, z: CHUNK_SIZE })
-          .setFriction(1.0), body);
+        this.rapier.ColliderDesc.trimesh(chunk.triVerts, chunk.triIdx).setFriction(1.0), body);
       chunk.physics!.body = body;
       chunk.physics!.collider = collider;
     } };

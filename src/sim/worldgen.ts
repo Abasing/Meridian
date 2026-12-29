@@ -269,8 +269,6 @@ export class WorldModel {
   private readonly bucketSize = 96; // meters
   /** global spatial buckets: bucketKey -> road sample refs */
   private buckets = new Map<number, Array<{ road: Road; i: number }>>();
-  // locality cache: consecutive queries usually hit the same road/segment
-  private cacheRoad: Road | null = null;
 
   constructor() {
     for (const def of ROADS) {
@@ -433,23 +431,14 @@ export class WorldModel {
 
   private afTrig = AIRFIELDS.map((af) => ({ af, c: Math.cos(-af.heading), s: Math.sin(-af.heading), base: 0 }));
 
-  /** Final terrain height INCLUDING road/airfield flattening (cached, fast). */
+  /**
+   * Final terrain height INCLUDING road/airfield flattening.
+   * DETERMINISTIC: depends only on (x, z) — never on query history.
+   * (A road cache once made chunk geometry disagree with runtime queries by
+   * tens of meters wherever two roads crossed.)
+   */
   terrainHeight(x: number, z: number): number {
     let h = this.baseTerrainHeight(x, z);
-
-    // fast path: reuse the last road hit if we are still close to it
-    if (this.cacheRoad) {
-      const near = this.cacheRoad.spline.nearestS(new Vec2(x, z));
-      if (near.distance < 90) {
-        const n = this.cacheRoad.spline.sampleCount;
-        const spacing = this.cacheRoad.spline.length / Math.max(1, n - 1);
-        const i = clamp(Math.round(near.s / spacing), 0, n - 1);
-        const half = this.cacheRoad.def.width * 0.5;
-        const w = 1 - smoothStep(clamp01((near.distance - half) / 28));
-        if (w > 0) h = lerp(h, this.cacheRoad.elev[i], w);
-        return h;
-      }
-    }
 
     // airfield flattening (precomputed trig + base heights)
     for (const a of this.afTrig) {
@@ -470,16 +459,11 @@ export class WorldModel {
 
     // road flattening: blend toward road elevation profile near the road
     const near = this.nearestRoad(x, z);
-    if (near) {
-      this.cacheRoad = near.road;
-      if (near.dist < 55) {
-        const half = near.road.def.width * 0.5;
-        // inside the road: exact profile; shoulder: blend back to terrain over ~28m
-        const w = 1 - smoothStep(clamp01((near.dist - half) / 28));
-        if (w > 0) h = lerp(h, near.elev, w);
-      }
-    } else {
-      this.cacheRoad = null;
+    if (near && near.dist < 55) {
+      const half = near.road.def.width * 0.5;
+      // inside the road: exact profile; shoulder: blend back to terrain over ~28m
+      const w = 1 - smoothStep(clamp01((near.dist - half) / 28));
+      if (w > 0) h = lerp(h, near.elev, w);
     }
 
     return h;
