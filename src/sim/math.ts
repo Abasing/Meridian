@@ -249,15 +249,19 @@ export class Spline {
 
 // --------------------------------------------------------------- Noise
 
-function hashTo01(seed: bigint, xi: number, yi: number): number {
-  let h = seed;
-  h ^= BigInt(Math.abs(xi)) * 0x9e3779b97f4a7c15n;
-  h ^= BigInt(Math.abs(yi)) * 0xbf58476d1ce4e5b9n;
-  h ^= (h >> 27n); h = (h * 0x94d049bb133111ebn) & 0xffffffffffffffffn; h ^= (h >> 31n);
-  return Number((h >> 40n) & 0xffffffn) / 0xffffff;
+// Hot-path hash: pure 32-bit integer ops (BigInt is ~30x slower per call and
+// terrain generation calls this millions of times).
+function hashTo01(seed: number, xi: number, yi: number): number {
+  let h = (seed | 0) ^ Math.imul(xi | 0, 0x27d4eb2d);
+  h ^= h >>> 15;
+  h = Math.imul(h ^ (yi | 0), 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
 }
 
-export function valueNoise2D(seed: bigint, x: number, y: number): number {
+export function valueNoise2D(seed: number, x: number, y: number): number {
   const xf = Math.floor(x), yf = Math.floor(y);
   const tx = smoothStep(x - xf), ty = smoothStep(y - yf);
   const v00 = hashTo01(seed, xf, yf), v10 = hashTo01(seed, xf + 1, yf);
@@ -265,11 +269,11 @@ export function valueNoise2D(seed: bigint, x: number, y: number): number {
   return lerp(lerp(v00, v10, tx), lerp(v01, v11, tx), ty);
 }
 
-export function fbm2D(seed: bigint, x: number, y: number, octaves: number,
+export function fbm2D(seed: number, x: number, y: number, octaves: number,
   lacunarity = 2, gain = 0.5): number {
   let sum = 0, amp = 0.5, norm = 0, fx = x, fy = y;
   for (let i = 0; i < octaves; i++) {
-    sum += amp * valueNoise2D(seed + BigInt(i * 7919), fx, fy);
+    sum += amp * valueNoise2D((seed + Math.imul(i, 7919)) | 0, fx, fy);
     norm += amp;
     fx *= lacunarity; fy *= lacunarity; amp *= gain;
   }

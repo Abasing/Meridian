@@ -42,7 +42,7 @@ describe('Rng + noise determinism', () => {
     for (let i = 0; i < 10; i++) expect(a.next()).toBe(b.next());
   });
   it('noise is stable per coordinate', () => {
-    const s = 42n;
+    const s = 42;
     expect(valueNoise2D(s, 1.5, 2.5)).toBe(valueNoise2D(s, 1.5, 2.5));
     expect(valueNoise2D(s, 1.5, 2.5)).not.toBe(valueNoise2D(s, 5.5, 8.5));
   });

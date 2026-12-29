@@ -103,9 +103,10 @@ Migrations: additive; `migrateN_to_N1` chain; unknown fields preserved. Integrit
 1. [x] Repo + context doc; stack pivot committed
 2. [ ] OPEN_SOURCE_RESEARCH.md from real inspections (3 agents running: vehicle physics repos, world/water/snow repos, library ecosystem)
 3. [ ] npm scaffold + deps pinned + lockfile
-4. [ ] Physics benchmark: Rapier vs Jolt headless vehicle (stability metrics + steps/s) → choose backend → record in research doc
-5. [ ] sim/ modules ported + unit tests (math, surface, engine, snow, weather, economy, careers, save)
-6. [ ] Vehicle physics prototype in-game (raycast suspension + tire model) → driveable
-7. [ ] World: terrain streaming + roads + city + sky/day-night
-8. [ ] Careers/events/economy UI (garage, mission board, map)
-9. [ ] Snow rally systems; water; aircraft; expedition; audio; character; polish; package
+4. [x] Physics benchmark → **Rapier chosen** (docs/OPEN_SOURCE_RESEARCH.md has measured comparison + Jolt pitfalls)
+5. [x] sim/ modules ported + unit tests (math, surface, engine, snow, weather + worldgen); 45/45 green
+6. [x] Vehicle physics in-game (raycast suspension + tire model) → driveable, tested
+7. [x] World: terrain streaming + roads + city + sky/day-night
+8. [x] World: terrain streaming + roads + sky/day-night (city/forest/mountain/desert/coast; 14 roads; airfields flattened)
+9. [ ] Props (trees, buildings, city blocks), careers/events/economy UI (garage, mission board, map)
+10. [ ] Snow rally systems; water; aircraft; expedition; audio; character; polish; package

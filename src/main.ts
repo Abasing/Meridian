@@ -1,6 +1,6 @@
 // MERIDIAN - main.ts
-// Bootstrap: rapier -> renderer -> physics world -> vehicle -> game loop.
-// Fixed-timestep sim (120 Hz) + per-frame rendering, HUD via DOM overlay.
+// Bootstrap: rapier -> renderer -> world (terrain streaming + roads) ->
+// vehicle -> game loop. Fixed-timestep sim (120 Hz) + per-frame rendering.
 
 import * as THREE from 'three';
 import { initRapier, PhysicsWorld, DT, MAX_SUBSTEPS } from './physics/world';
@@ -9,12 +9,18 @@ import { createRenderer, setSunAngle } from './render/renderer';
 import { createVehicleView, type VehicleView } from './render/vehicleMesh';
 import { InputState } from './game/input';
 import { CameraRig } from './game/camera';
+import { buildWorldModel, WorldModel } from './sim/worldgen';
+import { makeSurfaceState } from './sim/surface';
+import { TerrainStreamer } from './world/terrain';
+import { RoadRenderer } from './world/roads';
 
 function el(id: string): HTMLElement { return document.getElementById(id)!; }
 
 class Game {
   private rc!: ReturnType<typeof createRenderer>;
   private world!: PhysicsWorld;
+  private worldModel!: WorldModel;
+  private terrain!: TerrainStreamer;
   private car!: VehicleEntity;
   private view!: VehicleView;
   private input = new InputState();
@@ -31,23 +37,21 @@ class Game {
     el('loading').style.display = 'flex';
     const RAPIER = await initRapier();
     this.rc = createRenderer(canvas);
+    this.worldModel = buildWorldModel();
     this.world = new PhysicsWorld(RAPIER);
-    this.world.addFlatGround();
+    // global catch-all plane far below terrain (safety net for falls)
+    this.world.addFlatGround(6000, -80, 0.8);
+    this.terrain = new TerrainStreamer(this.worldModel, this.rc.scene, this.world.world, RAPIER);
+    new RoadRenderer(this.worldModel, this.rc.scene).buildAll();
 
-    // slice-1 props: crates to feel collisions
-    for (let i = 0; i < 8; i++) {
-      const x = 30 + i * 9, z = i % 2 ? 6 : -6;
-      this.world.addBoxCollider(0.6, 0.6, 0.6, x, 0.6, z);
-      const mesh = new THREE.Mesh(
-        new THREE.BoxGeometry(1.2, 1.2, 1.2),
-        new THREE.MeshStandardMaterial({ color: 0x8a6d3b, roughness: 0.85 }),
-      );
-      mesh.position.set(x, 0.6, z);
-      mesh.castShadow = true;
-      this.rc.scene.add(mesh);
-    }
+    // spawn on the city boulevard, facing east along the road
+    const road = this.worldModel.roads.get('city_main')!;
+    const s0 = road.spline.length / 2;
+    const p = road.spline.pointAt(s0);
+    const heading = road.spline.headingAt(s0);
+    const elev = road.elev[road.spline.nearestS(new THREE.Vector2(p.x, p.y)).s / road.spline.length * (road.spline.sampleCount - 1) | 0];
 
-    this.spawnVehicle(false);
+    this.spawnVehicle(false, { x: p.x, y: elev + 1.2, z: p.y, heading });
 
     setSunAngle(this.rc, this.worldTimeH, this.rc.scene);
     this.input.attach();
@@ -61,18 +65,22 @@ class Game {
     requestAnimationFrame(this.loop);
   }
 
-  /** Swap the active vehicle (flagship vs starter) — garage system replaces this. */
-  spawnVehicle(flagship: boolean): void {
+  /** Swap the active vehicle (temporary until garage UI exists). */
+  spawnVehicle(flagship: boolean, at?: { x: number; y: number; z: number; heading?: number }): void {
     this.useFlagship = flagship;
     const spec: VehicleSpec = flagship ? FLAGSHIP_ROTARY : STARTER_HATCH;
     if (this.view) {
       this.rc.scene.remove(this.view.root);
       this.view.dispose();
     }
-    if (this.car) {
-      this.world.world.removeRigidBody(this.car.body);
+    if (this.car) this.world.world.removeRigidBody(this.car.body);
+    const pos = at ?? { x: 0, y: 20, z: 0 };
+    this.car = new VehicleEntity(this.world, spec, { x: pos.x, y: pos.y, z: pos.z });
+    if (at?.heading) {
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), at.heading - Math.PI / 2);
+      // physics forward is +X; rotate so forward matches road heading (x=east: heading 0 = +x)
+      this.car.body.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
     }
-    this.car = new VehicleEntity(this.world, spec, { x: 0, y: 1.4, z: 0 });
     this.view = createVehicleView(spec, flagship ? 0xc9302c : 0x3a7bd5);
     this.rc.scene.add(this.view.root);
     this.camRig.reset(this.car, this.rc.camera);
@@ -80,8 +88,10 @@ class Game {
   }
 
   private resetCar(): void {
+    // snap up to terrain height + upright at current position
     const p = this.car.position;
-    this.car.reset({ x: p.x, y: p.y + 1.2, z: p.z });
+    const h = this.worldModel.terrainHeight(p.x, p.z);
+    this.car.reset({ x: p.x, y: Math.max(p.y, h) + 1.0, z: p.z });
   }
 
   private simInput(): VehicleInput {
@@ -105,12 +115,21 @@ class Game {
     let steps = 0;
     const input = this.simInput();
     while (this.accumulator >= DT && steps < MAX_SUBSTEPS) {
+      // surface under the car feeds grip (roads, biome, snow)
+      const cp = this.car.position;
+      const h = this.worldModel.terrainHeight(cp.x, cp.z);
+      const st = makeSurfaceState(this.worldModel.surfaceAt(cp.x, cp.z, h));
+      this.car.setSurfaceState(st);
       this.car.step(DT, input);
       this.world.step();
       this.accumulator -= DT;
       steps++;
     }
     if (steps === MAX_SUBSTEPS && this.accumulator > DT) this.accumulator = 0;
+
+    // world streaming around the car
+    const cp = this.car.position;
+    this.terrain.update(cp.x, cp.z);
 
     // world clock (30-min day cycle)
     this.worldTimeH = (this.worldTimeH + frameDt * (24 / 1800)) % 24;
@@ -123,10 +142,10 @@ class Game {
     this.camRig.update(frameDt, this.rc.camera, this.car);
     this.rc.renderer.render(this.rc.scene, this.rc.camera);
 
-    this.updateHud(frameDt);
+    this.updateHud(frameDt, cp);
   };
 
-  private updateHud(frameDt: number): void {
+  private updateHud(frameDt: number, pos: { x: number; y: number; z: number }): void {
     this.fpsFrames++;
     this.fpsTime += frameDt;
     if (this.fpsTime >= 0.5) {
@@ -139,8 +158,9 @@ class Game {
     el('rpm-bar').style.width = `${Math.min(100, (t.rpm / this.car.spec.engine.redlineRpm) * 100)}%`;
     el('rpm-text').textContent = `${Math.round(t.rpm / 10) * 10} rpm`;
     el('boost').textContent = t.boost > 0.05 ? `+${t.boost.toFixed(2)} bar boost` : '—';
-    el('surface').textContent = t.wheelContacts < 4 ? `${t.wheelContacts}/4 wheels on ground` : '';
-    el('fps').textContent = `${Math.round(this.fps)} fps · ${this.useFlagship ? 'Kagayaki RS-9' : 'Tern C40'}`;
+    const region = this.worldModel.regionAt(pos.x, pos.z);
+    el('surface').textContent = region ? region.name : 'Vantara';
+    el('fps').textContent = `${Math.round(this.fps)} fps · ${this.useFlagship ? 'Kagayaki RS-9' : 'Tern C40'} · ${Math.round(pos.y)}m`;
   }
 }
 

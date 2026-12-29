@@ -169,8 +169,8 @@ export class WeatherSystem {
   /** Turbulent wind vector (m/s) for aircraft — base wind + fbm gusts. */
   gustWind(timeS: number, altitudeM: number): { x: number; z: number; vertical: number } {
     this.gustPhase += 0.0;
-    const g = fbm2D(777n, timeS * 0.08, altitudeM * 0.01, 3);
-    const g2 = fbm2D(991n, timeS * 0.15, 7.3, 2);
+    const g = fbm2D(777, timeS * 0.08, altitudeM * 0.01, 3);
+    const g2 = fbm2D(991, timeS * 0.15, 7.3, 2);
     const speed = this.params.windSpeed * (0.8 + g * 0.9);
     const dir = this.params.windDirRad + (g2 - 0.5) * 0.6;
     return {

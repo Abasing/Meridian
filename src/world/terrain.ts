@@ -1,0 +1,234 @@
+// MERIDIAN - world/terrain.ts
+// Streamed chunked terrain: render meshes with distance LOD + Rapier
+// heightfield colliders near the player (staged 3-frame swap, pattern from
+// rsamwilson2323-cloud/rpg-car-game MIT, to avoid single-frame spikes).
+
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { WorldModel } from '../sim/worldgen';
+import { smoothStep } from '../sim/math';
+
+const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+import { SurfaceType } from '../sim/surface';
+
+export const CHUNK_SIZE = 256;
+const LOD0_RES = 32; // near
+const LOD1_RES = 16;
+const LOD2_RES = 8;
+const LOD0_RADIUS = 3;   // chunks (in chunk units)
+const LOD1_RADIUS = 6;
+const LOD2_RADIUS = 10;
+const PHYSICS_RADIUS = 2; // chunks with heightfield colliders
+
+// surface -> vertex color
+const SURFACE_COLORS: Record<number, [number, number, number]> = {
+  [SurfaceType.DryAsphalt]: [0.30, 0.31, 0.33],
+  [SurfaceType.WetAsphalt]: [0.22, 0.23, 0.25],
+  [SurfaceType.Gravel]: [0.48, 0.44, 0.38],
+  [SurfaceType.Dirt]: [0.40, 0.31, 0.22],
+  [SurfaceType.Mud]: [0.30, 0.24, 0.16],
+  [SurfaceType.Sand]: [0.82, 0.72, 0.52],
+  [SurfaceType.Grass]: [0.32, 0.45, 0.24],
+  [SurfaceType.FreshSnow]: [0.93, 0.95, 0.98],
+  [SurfaceType.PackedSnow]: [0.82, 0.86, 0.92],
+  [SurfaceType.Ice]: [0.72, 0.84, 0.94],
+  [SurfaceType.Concrete]: [0.55, 0.55, 0.54],
+};
+
+interface Chunk {
+  cx: number;
+  cz: number;
+  mesh: THREE.Mesh;
+  lod: number;
+  physics: { body: RAPIER.RigidBody; collider: RAPIER.Collider; stage: number; pending: null | (() => void) } | null;
+}
+
+export class TerrainStreamer {
+  private chunks = new Map<string, Chunk>();
+  private indexCache = new Map<number, THREE.BufferGeometry['index']>();
+  private material: THREE.MeshStandardMaterial;
+
+  constructor(
+    private worldModel: WorldModel,
+    private scene: THREE.Scene,
+    private rapierWorld: RAPIER.World,
+    private rapier: typeof RAPIER,
+  ) {
+    this.material = new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.94, metalness: 0.0,
+    });
+    this.material.flatShading = false;
+  }
+
+  /** Per-frame update: build/unload chunks around the player. */
+  update(playerX: number, playerZ: number, budgetMs = 6): void {
+    const t0 = performance.now();
+    const ccx = Math.floor(playerX / CHUNK_SIZE);
+    const ccz = Math.floor(playerZ / CHUNK_SIZE);
+
+    // ensure needed chunks (spiral by ring distance for locality)
+    const wanted: Array<[number, number, number]> = [];
+    for (let dz = -LOD2_RADIUS; dz <= LOD2_RADIUS; dz++) {
+      for (let dx = -LOD2_RADIUS; dx <= LOD2_RADIUS; dx++) {
+        const dist = Math.max(Math.abs(dx), Math.abs(dz));
+        if (dist > LOD2_RADIUS) continue;
+        wanted.push([ccx + dx, ccz + dz, dist]);
+      }
+    }
+    wanted.sort((a, b) => a[2] - b[2]);
+
+    for (const [cx, cz, dist] of wanted) {
+      if (performance.now() - t0 > budgetMs) break;
+      const key = `${cx},${cz}`;
+      const desiredLod = dist <= LOD0_RADIUS ? 0 : dist <= LOD1_RADIUS ? 1 : 2;
+      const existing = this.chunks.get(key);
+      if (existing && existing.lod === desiredLod) continue;
+      if (existing) this.unloadChunk(key);
+      this.buildChunk(cx, cz, desiredLod);
+    }
+
+    // unload distant
+    for (const [key, chunk] of this.chunks) {
+      const dx = chunk.cx - ccx, dz = chunk.cz - ccz;
+      const dist = Math.max(Math.abs(dx), Math.abs(dz));
+      if (dist > LOD2_RADIUS + 2) this.unloadChunk(key);
+    }
+
+    // physics colliders: staged swap
+    this.updatePhysics(ccx, ccz);
+  }
+
+  private buildChunk(cx: number, cz: number, lod: number): void {
+    const res = lod === 0 ? LOD0_RES : lod === 1 ? LOD1_RES : LOD2_RES;
+    const step = CHUNK_SIZE / res;
+    const x0 = cx * CHUNK_SIZE, z0 = cz * CHUNK_SIZE;
+    const count = res + 1;
+    const positions = new Float32Array(count * count * 3);
+    const colors = new Float32Array(count * count * 3);
+    const heights = new Float32Array(count * count);
+
+    for (let iz = 0; iz < count; iz++) {
+      for (let ix = 0; ix < count; ix++) {
+        const wx = x0 + ix * step, wz = z0 + iz * step;
+        const h = this.worldModel.terrainHeight(wx, wz);
+        heights[iz * count + ix] = h;
+        const o = (iz * count + ix) * 3;
+        positions[o] = wx; positions[o + 1] = h; positions[o + 2] = wz;
+        const surface = this.worldModel.surfaceAt(wx, wz, h);
+        const base = SURFACE_COLORS[surface] ?? [0.35, 0.4, 0.28];
+        let r = base[0], g = base[1], b = base[2];
+        // slope from the sampled grid (no extra height queries)
+        const hx = heights[iz * count + Math.min(res, ix + 1)];
+        const hz = heights[Math.min(res, iz + 1) * count + ix];
+        const slope = Math.hypot(hx - h, hz - h) / step;
+        if (slope > 0.5 && surface !== SurfaceType.FreshSnow) {
+          const rock = [0.44, 0.42, 0.40];
+          const t = clamp01((slope - 0.5) / 0.7);
+          r = r * (1 - t) + rock[0] * t; g = g * (1 - t) + rock[1] * t; b = b * (1 - t) + rock[2] * t;
+        }
+        // snow dusting on cold high ground in any biome
+        if (h > 380 && h <= 430 && surface !== SurfaceType.FreshSnow) {
+          const t = smoothStep((h - 380) / 50) * 0.7;
+          r = r * (1 - t) + 0.9 * t; g = g * (1 - t) + 0.92 * t; b = b * (1 - t) + 0.95 * t;
+        }
+        colors[o] = r; colors[o + 1] = g; colors[o + 2] = b;
+      }
+    }
+
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geom.setIndex(this.getIndices(res));
+    geom.computeVertexNormals();
+    geom.computeBoundingSphere();
+
+    const mesh = new THREE.Mesh(geom, this.material);
+    mesh.receiveShadow = true;
+    mesh.castShadow = lod === 0;
+    mesh.matrixAutoUpdate = false;
+    this.scene.add(mesh);
+
+    const chunk: Chunk = { cx, cz, mesh, lod, physics: null };
+    this.chunks.set(`${cx},${cz}`, chunk);
+  }
+
+  private getIndices(res: number): THREE.BufferGeometry['index'] {
+    const cached = this.indexCache.get(res);
+    if (cached) return cached;
+    const count = res + 1;
+    const indices: number[] = [];
+    for (let iz = 0; iz < res; iz++) {
+      for (let ix = 0; ix < res; ix++) {
+        const a = iz * count + ix, b = a + 1, c = a + count, d = c + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+    const attr = new THREE.BufferAttribute(new Uint32Array(indices), 1);
+    this.indexCache.set(res, attr);
+    return attr;
+  }
+
+  private unloadChunk(key: string): void {
+    const chunk = this.chunks.get(key);
+    if (!chunk) return;
+    this.scene.remove(chunk.mesh);
+    chunk.mesh.geometry.dispose();
+    if (chunk.physics) this.removeChunkPhysics(chunk);
+    this.chunks.delete(key);
+  }
+
+  // ------------------------------------------------------------ physics
+
+  private updatePhysics(ccx: number, ccz: number): void {
+    // remove out-of-range
+    for (const chunk of this.chunks.values()) {
+      const dist = Math.max(Math.abs(chunk.cx - ccx), Math.abs(chunk.cz - ccz));
+      if (chunk.physics && dist > PHYSICS_RADIUS + 1) this.removeChunkPhysics(chunk);
+      else if (!chunk.physics && dist <= PHYSICS_RADIUS) this.ensureChunkPhysics(chunk);
+    }
+    // staged swap processing (one stage per frame per chunk)
+    for (const chunk of this.chunks.values()) {
+      if (chunk.physics && chunk.physics.stage > 0) {
+        chunk.physics.stage--;
+        if (chunk.physics.stage === 0 && chunk.physics.pending) {
+          chunk.physics.pending();
+          chunk.physics.pending = null;
+        }
+      }
+    }
+  }
+
+  private ensureChunkPhysics(chunk: Chunk): void {
+    if (chunk.physics) return;
+    const res = LOD0_RES; // physics always at high res for near chunks
+    // stage frames: 1 = create (deferred), avoids same-frame spikes
+    chunk.physics = { body: null as unknown as RAPIER.RigidBody, collider: null as unknown as RAPIER.Collider, stage: 1, pending: () => {
+      const count = res + 1;
+      const heights = new Float32Array(count * count);
+      const step = CHUNK_SIZE / res;
+      for (let iz = 0; iz < count; iz++) {
+        for (let ix = 0; ix < count; ix++) {
+          heights[iz * count + ix] = this.worldModel.terrainHeight(
+            chunk.cx * CHUNK_SIZE + ix * step, chunk.cz * CHUNK_SIZE + iz * step);
+        }
+      }
+      // Rapier heightfield: heights along +x then +z, scaled by (size, 1, size)
+      const body = this.rapierWorld.createRigidBody(
+        this.rapier.RigidBodyDesc.fixed().setTranslation(
+          chunk.cx * CHUNK_SIZE, 0, chunk.cz * CHUNK_SIZE));
+      const collider = this.rapierWorld.createCollider(
+        this.rapier.ColliderDesc.heightfield(res, res, heights, { x: CHUNK_SIZE, y: 1, z: CHUNK_SIZE })
+          .setFriction(1.0), body);
+      chunk.physics!.body = body;
+      chunk.physics!.collider = collider;
+    } };
+  }
+
+  private removeChunkPhysics(chunk: Chunk): void {
+    if (!chunk.physics) return;
+    const p = chunk.physics;
+    if (p.collider) this.rapierWorld.removeCollider(p.collider, false);
+    if (p.body) this.rapierWorld.removeRigidBody(p.body);
+    chunk.physics = null;
+  }
+}
