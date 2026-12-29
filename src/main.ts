@@ -203,9 +203,15 @@ class Game {
       if (this.screen !== 'none') return;
       if (a === 'camera') this.camRig.mode = this.camRig.mode === 'chase' ? 'hood' : 'chase';
       if (a === 'reset') this.resetCar();
-      if (a === 'pause') this.openMenu();
+      if (a === 'pause') {
+        if (this.photoMode) this.togglePhotoMode();
+        else this.openMenu();
+      }
       if (a === 'gear') this.aircraftGearDown = !this.aircraftGearDown;
-      if (a === 'photo') this.takePhoto();
+      if (a === 'photo') {
+        if (this.contract && this.contract.def.type === 'photo') this.takePhoto();
+        else this.togglePhotoMode();
+      }
       if (a === 'exit-vehicle') {
         if (this.mode === 'fly') this.exitFlyMode();
         else if (this.mode === 'drive') this.exitToFoot();
@@ -787,6 +793,33 @@ class Game {
     this.toastUntil = performance.now() + 4200;
   }
 
+  // ------------------------------------------------------------------ photo mode
+
+  private photoMode = false;
+  private photoOrbit = { angle: 0.6, height: 3.2, dist: 9 };
+  private photoHint: HTMLDivElement | null = null;
+
+  /** P in free roam: freeze the world and orbit a cinematic camera. */
+  private togglePhotoMode(): void {
+    this.photoMode = !this.photoMode;
+    if (this.photoMode) {
+      el('hud').style.display = 'none';
+      if (!this.photoHint) {
+        this.photoHint = document.createElement('div');
+        this.photoHint.style.cssText = 'position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:40;color:#c8d2dc;background:rgba(8,11,15,0.7);border:1px solid rgba(255,255,255,0.1);padding:7px 16px;border-radius:6px;font-size:11px;letter-spacing:0.14em;pointer-events:none';
+        document.body.appendChild(this.photoHint);
+      }
+      this.photoHint.textContent = 'PHOTO MODE — ← → orbit · ↑ ↓ height · W/S zoom · P / ESC done';
+      this.photoHint.style.display = 'block';
+      const fwd = this.car.forwardVec();
+      this.photoOrbit.angle = Math.atan2(-fwd.z, fwd.x) + Math.PI * 0.75;
+    } else {
+      el('hud').style.display = 'block';
+      if (this.photoHint) this.photoHint.style.display = 'none';
+      this.lastPerf = performance.now();
+    }
+  }
+
   // ------------------------------------------------------------------ persistence
 
   private async persist(): Promise<void> {
@@ -814,7 +847,7 @@ class Game {
     this.lastPerf = now;
     frameDt = Math.min(frameDt, 0.1);
 
-    const paused = this.screen !== 'none';
+    const paused = this.screen !== 'none' || this.photoMode;
 
     if (!paused && this.mode === 'fly' && this.aircraft) {
       this.accumulator += frameDt;
@@ -1029,7 +1062,20 @@ class Game {
     }
 
     // render
-    if (this.mode === 'fly' && this.aircraft && this.aircraftView) {
+    if (this.photoMode) {
+      // frozen world, orbiting cinematic camera around the car
+      const orb = this.photoOrbit;
+      orb.angle += this.input.photoOrbit * frameDt * 1.3;
+      orb.height = Math.max(0.6, Math.min(30, orb.height + this.input.photoHeight * frameDt * 6));
+      orb.dist = Math.max(3.5, Math.min(40, orb.dist + this.input.photoZoom * frameDt * 9));
+      const cp3 = this.car.position;
+      this.rc.camera.position.set(
+        cp3.x + Math.cos(orb.angle) * orb.dist,
+        cp3.y + orb.height,
+        cp3.z - Math.sin(orb.angle) * orb.dist,
+      );
+      this.rc.camera.lookAt(cp3.x, cp3.y + 0.8, cp3.z);
+    } else if (this.mode === 'fly' && this.aircraft && this.aircraftView) {
       const p = this.aircraft.position;
       const q = this.aircraft.body.rotation();
       this.aircraftView.update(p.x, p.y, p.z, q.x, q.y, q.z, q.w, this.aircraftPropAngle, this.aircraftGearDown ? 1 : 0);

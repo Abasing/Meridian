@@ -59,6 +59,10 @@ export class InputState {
   get footForward(): number { return (this.pressed('KeyW') ? 1 : 0) - (this.pressed('KeyS') ? 1 : 0); }
   get footTurn(): number { return (this.pressed('KeyA') ? 1 : 0) - (this.pressed('KeyD') ? 1 : 0); }
   get sprint(): boolean { return this.pressed('ShiftLeft') || this.pressed('ShiftRight'); }
+  // photo mode orbit
+  get photoOrbit(): number { return (this.pressed('ArrowLeft') || this.pressed('KeyA') ? 1 : 0) - (this.pressed('ArrowRight') || this.pressed('KeyD') ? 1 : 0); }
+  get photoHeight(): number { return (this.pressed('ArrowUp') ? 1 : 0) - (this.pressed('ArrowDown') ? 1 : 0); }
+  get photoZoom(): number { return (this.pressed('KeyW') ? 1 : 0) - (this.pressed('KeyS') ? 1 : 0); }
 }
 
 const ACTION_MAP: Record<string, string> = {
