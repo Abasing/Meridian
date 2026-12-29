@@ -209,7 +209,11 @@ class Game {
     setSunAngle(this.rc, this.worldTimeH, this.rc.scene);
     this.input.attach();
     this.input.onAction = (a) => {
-      if (this.screen !== 'none') return;
+      if (this.screen !== 'none') {
+        // Escape closes whatever screen is open (menu, garage, settings…)
+        if (a === 'pause') this.resume();
+        return;
+      }
       if (a === 'camera') this.camRig.mode = this.camRig.mode === 'chase' ? 'hood' : 'chase';
       if (a === 'reset') this.resetCar();
       if (a === 'pause') {

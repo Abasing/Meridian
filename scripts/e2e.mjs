@@ -70,14 +70,16 @@ try {
   if (!(speed > 2)) throw new Error(`car did not drive (${speed} km/h)`);
   await page.screenshot({ path: `${ART}/02-driving.png` });
 
-  // menu opens/closes
+  // menu opens on Escape and CLOSES on a second Escape
   await page.keyboard.press('Escape');
   await page.waitForTimeout(600);
   const menuOpen = await page.evaluate(() => window.__game.screen !== 'none');
   if (!menuOpen) throw new Error('menu did not open on Escape');
   await page.screenshot({ path: `${ART}/03-menu.png` });
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(600);
+  const menuClosed = await page.evaluate(() => window.__game.screen === 'none');
+  if (!menuClosed) throw new Error('menu did not close on second Escape');
 
   // flagship: grant + spawn (exercises the 220k-tri LOD build path)
   await page.evaluate(() => {
