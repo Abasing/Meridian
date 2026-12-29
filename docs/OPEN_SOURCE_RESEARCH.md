@@ -105,3 +105,20 @@ Both engines flipped under deliberately naive tuning — a genuine finding that 
 - **jonnyleigh/flight-simulator, Quintine/flight-sim, ParsaSla/browser-flight-sim: ALL UNLICENSED** — architecture reference only, no code reuse. Quintine's stability-derivative layout + flat-plate stall decay is textbook-standard (legitimately reimplementable).
 - **engine-sound-synth** (MIT, active): 100% procedural combustion pulses scheduled on the audio clock inside an AudioWorklet, real firing orders, exhaust waveguide networks (Tube/Junction scattering), 4x oversampled tanh, TONE_PROFILES per engine, **delay-line Doppler flyby** (delayTime = d/c ramped via setValueCurveAtTime; changing delay IS the pitch shift) + air absorption 22kHz·(12/d)^0.9 + constant-power pan. Piston-specific source; jet voice = keep graph, swap pulse gen for turbine stack (shaft harmonics + fan noise + spool dynamics). **Adopted**: our `audio/flyby.ts` implements delay-line Doppler + air absorption + bearing pan (native Web Audio Doppler removed from spec — verified via MDN/W3C).
 - **Jet GLB sources**: Khronos sample assets have NO aircraft. amvlab/aircraft-models = CC-BY-4.0 airliners (174-254KB, low detail, attribution needed). fr24-3d-models = GPLv2 — AVOID. Mint.gg CC0 fighter jets (~19k tris) — provenance per-model check required. Procedural high-detail remains our primary path.
+
+## Session 3 additions (2026-12-30)
+
+### Cloud rendering — implementation decision record
+- **procedural-terrains 2.1.0 (npm, inspected)**: `dist/clouds.js` is a 223-byte barrel re-export; the cloud implementation is fused to `TerrainRenderPipeline`/compile-material machinery (biomeGLSL chunk ~63kB). Not standalone-importable → **wrote our own raymarched slab** (clouds.ts). Decision: acceptable — the subsystem is ~400 lines and integrates directly with our WeatherSystem.
+- **SwiftShader GLSL3 limitation (empirical, self)**: custom GLSL3 ShaderMaterials silently fail to render in the headless test context while GLSL1 materials render (proven by minimal-shader probes on identical geometry; MeshBasicMaterial also renders). Consequence: cloud shader ships as GLSL ES 1.00 with ALU value noise instead of sampler3D. Real-GPU GLSL3 path can be reintroduced behind a capability check later.
+- **sin-based hash precision (classic IQ hash)**: `fract(sin(dot(p,k))*43758.5)` collapses to per-pixel white noise once `dot` exceeds ~1e4 on SwiftShader (32-bit float fract). Replaced with the Hoskins fract-wrap hash (`p = fract(p*0.318…)*17; fract(p.x*p.y*p.z*(p.x+p.y+p.z))`).
+- **Sky-dome sizing**: dome radius 8600 vs camera far 5720 clipped all vertices (three's Sky survives via `gl_Position.z = gl_Position.w`, but that trick also failed to render here). Dome now radius 3500 — under every preset's far plane (low = 4000).
+- Rejected: takram three-clouds (WebGPU-oriented), FarazzShaikh clouds (experimental). Not inspected at source this session; flagged honestly.
+
+### Adopted patterns
+- **Traffic AI**: no established JS library found worth importing; agent-built deterministic system modeled on traffic-sim conventions (spawn rings, car-following, lane discipline). 11 tests.
+- **Drift scoring**: pure-sim scoring chain (angle×speed×grip, multiplier chain, grace cooling) — no reusable library existed; 11 tests.
+
+### Session 3 verification metrics (SwiftShader, 1280×577)
+- Benchmark HUD: 157 draw calls / 231k tris / 19 programs / physics 0.5 ms / 27 bodies / 342 chunks / 24 traffic / 51 MB js heap / 10 fps (GPU-bound software raster).
+- Flagship LOD0: 219,464 tris; LOD1/LOD2 present (THREE.LOD 0/32/85m).
