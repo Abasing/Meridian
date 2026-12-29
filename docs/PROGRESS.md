@@ -57,3 +57,13 @@ Newest first. Keep concise. Push with code.
 - **Traffic yields to the player**: path-corridor brake cap (0 at 6m clearance, no-op beyond ~40m) — cars stop for you standing on the road (also visible in the photo-mode shot). 2 new tests.
 - 107/107 tests, tsc clean, build clean, CI green, 4 pushes.
 - NEXT: mirage HiZ/impostors, replay system, Tauri packaging (needs Rust toolchain), real-GPU perf sweep, audio for on-foot (footsteps), character IK when assets exist.
+
+## 2026-12-30 — Session 5 (replay, audio, journal, economy)
+
+- **Replay system**: sim/replay.ts — 45s ring-buffer pose recorder + binary-search interpolated playback (nlerp, shortest-path fix); 9 unit tests incl. determinism. T key: freezes the sim, the recorded pose drives the car via VehicleView.applyPose (new shared applyPoseImpl), slow auto-orbit cinematic camera, progress HUD, auto-exit at end. Fed from live drive telemetry (monotonic playtime clock). Verified live (record → play to 100% → auto-exit).
+- **On-foot footsteps**: procedural Web Audio footstep voice (filtered noise burst; bright band on asphalt/concrete/ice, low thud on soft ground; per-step pitch/rate variation), one per stride, faster cadence when sprinting.
+- **Photo capture → journal**: ENTER in photo mode grabs the rendered frame in the same tick as the render (canvas readback needs it — no preserveDrawingBuffer), downscales to 384px JPEG, stores place/time/coords in Profile.photos (additive field; old saves migrate via deepMerge; ring cap 24). Journal renders a photo gallery. Verified live: captured shot visible in the journal UI.
+- **Economy pacing playtest** (executable, tests/economy.test.ts): wins cover their wear, podiums pay 1.3×+ over P4, racing license reachable in ≤14 rookie wins, second car ≤10 podiums, first-level tuning accessible vs mid-tier car prices, repair-always-restores-more-than-it-costs (paid cars). **Balance finding fixed**: rookie XP curve needed 13 identical wins for the racing license → tier-1/2 XP buffed 120/260 → 150/300.
+- VehicleView: updateKinematic/applyPose now share one applyPoseImpl (wheels always placed from spec.wheelConns).
+- 122/122 tests (14 files), tsc clean, build clean, CI green, 2 pushes.
+- NEXT: mirage HiZ/impostors, Tauri (needs Rust), real-GPU sweep, replay for flights + races (auto-trigger after race finish), NPC pedestrians, cloud shadow projection onto terrain (currently global factor).
