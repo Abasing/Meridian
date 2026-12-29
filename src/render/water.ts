@@ -1,0 +1,87 @@
+// MERIDIAN - render/water.ts
+// Ocean (Aldermere Bay) + frozen lake (Vetrost). Ocean: animated normal
+// perturbation, fresnel mix of sky color, sun specular — plane follows the
+// player horizontally. Frozen lake: bright ice-like material; the terrain
+// flattening already makes it physically drivable (ice grip comes from
+// worldgen.surfaceAt -> sim/surface.ts).
+
+import * as THREE from 'three';
+
+export class WaterRenderer {
+  private ocean: THREE.Mesh;
+  private lake: THREE.Mesh;
+  private oceanMat: THREE.ShaderMaterial;
+  private time = 0;
+
+  constructor(scene: THREE.Scene, seaLevel = 0, lakeLevel = 612) {
+    // ocean
+    this.oceanMat = new THREE.ShaderMaterial({
+      transparent: true,
+      uniforms: {
+        uTime: { value: 0 },
+        uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.2) },
+        uSkyColor: { value: new THREE.Color(0x9db8d2) },
+        uDeepColor: { value: new THREE.Color(0x14344e) },
+      },
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        varying vec3 vWorld;
+        varying vec3 vNormalW;
+        void main() {
+          vec3 p = position;
+          vec4 w = modelMatrix * vec4(p, 1.0);
+          // gentle two-wave displacement
+          w.y += sin(w.x * 0.11 + uTime * 1.4) * 0.35 + sin(w.z * 0.09 + uTime * 1.1) * 0.3;
+          float dx = cos(w.x * 0.11 + uTime * 1.4) * 0.35 * 0.11;
+          float dz = cos(w.z * 0.09 + uTime * 1.1) * 0.3 * 0.09;
+          vNormalW = normalize(vec3(-dx, 1.0, -dz));
+          vWorld = w.xyz;
+          gl_Position = projectionMatrix * viewMatrix * w;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uSunDir; uniform vec3 uSkyColor; uniform vec3 uDeepColor; uniform float uTime;
+        varying vec3 vWorld; varying vec3 vNormalW;
+        void main() {
+          vec3 viewDir = normalize(cameraPosition - vWorld);
+          vec3 n = normalize(vNormalW);
+          // small ripple normals
+          float r1 = sin(vWorld.x * 0.9 + uTime * 2.2) * sin(vWorld.z * 0.8 - uTime * 1.7);
+          n = normalize(n + vec3(r1 * 0.02, 0.0, r1 * 0.02));
+          float fres = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0);
+          vec3 col = mix(uDeepColor, uSkyColor, fres * 0.85);
+          // sun specular
+          vec3 h = normalize(viewDir + uSunDir);
+          float spec = pow(max(dot(n, h), 0.0), 220.0) * 2.2;
+          col += vec3(spec);
+          float alpha = mix(0.86, 0.96, fres);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+    this.ocean = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000, 96, 96), this.oceanMat);
+    this.ocean.rotation.x = -Math.PI / 2;
+    this.ocean.position.y = seaLevel;
+    this.ocean.renderOrder = 1;
+    scene.add(this.ocean);
+
+    // frozen lake
+    const lakeMat = new THREE.MeshStandardMaterial({
+      color: 0xcfe0ec, roughness: 0.32, metalness: 0.1,
+      transparent: true, opacity: 0.94,
+    });
+    this.lake = new THREE.Mesh(new THREE.CircleGeometry(430, 40), lakeMat);
+    this.lake.rotation.x = -Math.PI / 2;
+    this.lake.position.set(-400, lakeLevel + 0.05, 3380);
+    scene.add(this.lake);
+  }
+
+  update(dt: number, playerX: number, playerZ: number, sunDir: THREE.Vector3, skyColor: THREE.Color): void {
+    this.time += dt;
+    this.oceanMat.uniforms.uTime.value = this.time;
+    (this.oceanMat.uniforms.uSunDir.value as THREE.Vector3).copy(sunDir);
+    (this.oceanMat.uniforms.uSkyColor.value as THREE.Color).copy(skyColor);
+    this.ocean.position.x = playerX;
+    this.ocean.position.z = playerZ;
+  }
+}

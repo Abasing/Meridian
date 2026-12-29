@@ -11,8 +11,12 @@ import { InputState } from './game/input';
 import { CameraRig } from './game/camera';
 import { buildWorldModel, WorldModel } from './sim/worldgen';
 import { makeSurfaceState } from './sim/surface';
+import { WeatherSystem } from './sim/weather';
 import { TerrainStreamer } from './world/terrain';
 import { RoadRenderer } from './world/roads';
+import { PropsWorld } from './world/props';
+import { WeatherFx } from './render/weatherFx';
+import { WaterRenderer } from './render/water';
 
 function el(id: string): HTMLElement { return document.getElementById(id)!; }
 
@@ -32,6 +36,10 @@ class Game {
   private fpsTime = 0;
   private fps = 60;
   private useFlagship = false;
+  private weather = new WeatherSystem(20261230n);
+  private weatherFx!: WeatherFx;
+  private water!: WaterRenderer;
+  private props!: PropsWorld;
 
   async start(canvas: HTMLCanvasElement): Promise<void> {
     el('loading').style.display = 'flex';
@@ -43,6 +51,10 @@ class Game {
     this.world.addFlatGround(6000, -80, 0.8);
     this.terrain = new TerrainStreamer(this.worldModel, this.rc.scene, this.world.world, RAPIER);
     new RoadRenderer(this.worldModel, this.rc.scene).buildAll();
+    this.props = new PropsWorld(this.worldModel, this.rc.scene);
+    this.props.build();
+    this.weatherFx = new WeatherFx(this.rc.scene, this.rc.scene.fog as THREE.Fog);
+    this.water = new WaterRenderer(this.rc.scene, 0, 612);
 
     // spawn on the city boulevard, facing east along the road
     const road = this.worldModel.roads.get('city_main')!;
@@ -115,10 +127,12 @@ class Game {
     let steps = 0;
     const input = this.simInput();
     while (this.accumulator >= DT && steps < MAX_SUBSTEPS) {
-      // surface under the car feeds grip (roads, biome, snow)
+      // surface under the car feeds grip (roads, biome, snow, wetness, temp)
       const cp = this.car.position;
       const h = this.worldModel.terrainHeight(cp.x, cp.z);
       const st = makeSurfaceState(this.worldModel.surfaceAt(cp.x, cp.z, h));
+      st.wetness = this.weather.wetness;
+      st.temperatureC = this.weather.params.temperatureC;
       this.car.setSurfaceState(st);
       this.car.step(DT, input);
       this.world.step();
@@ -131,11 +145,26 @@ class Game {
     const cp = this.car.position;
     this.terrain.update(cp.x, cp.z);
 
-    // world clock (30-min day cycle)
+    // world clock (30-min day cycle) + weather simulation
     this.worldTimeH = (this.worldTimeH + frameDt * (24 / 1800)) % 24;
     setSunAngle(this.rc, this.worldTimeH, this.rc.scene);
+    const carP = this.car.position;
+    const biome = this.worldModel.biomeClassAt(carP.x, carP.z);
+    const carAlt = this.worldModel.terrainHeight(carP.x, carP.z);
+    const wSample = this.weather.step(frameDt, biome, carAlt, this.worldTimeH);
     const hh = Math.floor(this.worldTimeH), mm = Math.floor((this.worldTimeH % 1) * 60);
-    el('clock').textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+    el('clock').textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ${wSample.temperatureC.toFixed(0)}°C`;
+
+    // day/night factor for headlights + windows
+    const dayF = Math.max(0, Math.min(1, Math.sin((this.worldTimeH - 6) / 24 * Math.PI * 2) * 1.25));
+    const nightF = 1 - dayF;
+    this.props.setNight(nightF);
+    const sunDir = (this.rc.skyUniforms.sunPosition.value as THREE.Vector3).clone();
+    this.water.update(frameDt, carP.x, carP.z, sunDir, (this.rc.scene.fog as THREE.Fog).color);
+    const fwd = this.car.forwardVec();
+    const carPosV = new THREE.Vector3(carP.x, carP.y, carP.z);
+    const fwdV = new THREE.Vector3(fwd.x, fwd.y, fwd.z);
+    this.weatherFx.update(frameDt, this.rc.camera, wSample, { pos: carPosV, fwd: fwdV }, nightF);
 
     // render
     this.view.update(this.car);
@@ -165,6 +194,8 @@ class Game {
 }
 
 const game = new Game();
+// debug handle (dev tooling + headless testing)
+(window as unknown as Record<string, unknown>).__game = game;
 game.start(document.querySelector<HTMLCanvasElement>('#app')!);
 
 // temporary debug hotkey (until garage UI exists)
