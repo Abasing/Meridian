@@ -102,7 +102,7 @@ export function computeAero(cfg: AircraftConfig, st: AeroState): AeroResult {
 
   // ground effect: below half-span, induced drag falls and lift rises slightly
   const geHeight = clamp(st.heightAGL / (cfg.wingspan * 0.5), 0, 1);
-  const geFactor = 1 - 0.38 * (1 - geHeight) * (1 - geHeight);
+  const geFactor = 1 + 0.38 * (1 - geHeight) * (1 - geHeight);
 
   const q = 0.5 * rho * v * v;
   const CLeff = CL * geFactor; // ground effect modifies the effective lift
