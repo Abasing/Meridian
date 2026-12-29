@@ -433,6 +433,17 @@ export class WorldModel {
       * Math.sin(z * 0.009 + 1.7) * 22 + fbm2D(WORLD_SEED ^ 66, x * 0.003, z * 0.003, 3) * 34;
     h = lerp(h, Math.max(4, 16 + dunes), desertMask);
 
+    // Oskaran wadis: eroded dune field inside the desert rect, blended by
+    // region distance AND rect-edge fade (fringe where the analytic blend
+    // disagrees with the eroded field)
+    if (this.erosionDesert.inside(x, z)) {
+      const ddo = Math.hypot(x - 2900, z - 300);
+      const dm2 = smoothStep(clamp01((1600 - ddo) / 600));
+      const edge2 = Math.min(x - 800, 4000 - x, z - (-1800), 2400 - z);
+      const t2 = dm2 * clamp01(edge2 / 200) * 0.9;
+      if (t2 > 0.001) h = lerp(h, this.erosionDesert.sample(x, z), t2);
+    }
+
     // ocean south of coastline (curved coast)
     const coast = -2300 + fbm2D(WORLD_SEED ^ 77, x * 0.001, 99.7, 3) * 420;
     const sea = clamp01((coast - z) / 500);
@@ -483,6 +494,18 @@ export class WorldModel {
     depositionRate: 0.18, evaporate: 0.03, gravity: 4, maxDropletLifetime: 36,
     thermalPasses: 3, talusAngle: 1.1, thermalStrength: 0.06, seed: 0x56414e, depthScale: 0.05,
   }, (x, z) => 10 + fbm2D(WORLD_SEED, x * 0.00035, z * 0.00035, 4) * 55);
+
+  // Oskaran desert: erosion-carved wadis + rock outcrops over the dune field.
+  // Heightfn replicates the dune target exactly (the lerp target of the
+  // analytic desert blend); region+edge blend masks the rect fringe.
+  private erosionDesert = new ErosionField({
+    minX: 800, minZ: -1800, maxX: 4000, maxZ: 2400, resolution: 256,
+    droplets: 36000, inertia: 0.1, capacityFactor: 1.1, erosionRate: 0.05,
+    depositionRate: 0.16, evaporate: 0.04, gravity: 4, maxDropletLifetime: 38,
+    thermalPasses: 4, talusAngle: 0.8, thermalStrength: 0.08, seed: 0x054b4d, depthScale: 0.08,
+  }, (x, z) => Math.max(4,
+    16 + Math.sin(x * 0.012 + fbm2D(WORLD_SEED ^ 55, x * 0.002, z * 0.002, 2) * 3)
+      * Math.sin(z * 0.009 + 1.7) * 22 + fbm2D(WORLD_SEED ^ 66, x * 0.003, z * 0.003, 3) * 34));
 
   /**
    * Final terrain height INCLUDING road/airfield flattening.

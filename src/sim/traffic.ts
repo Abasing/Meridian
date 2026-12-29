@@ -172,10 +172,35 @@ export class TrafficSystem {
   update(playerX: number, playerZ: number, dtS: number, playerSpeedKmh = 0): void {
     const dt = clamp(dtS, 0, 0.5);
     this.resolveFollowing();
+    this.yieldToPlayer(playerX, playerZ);
     this.advance(dt);
     for (const v of this.vehicles) this.transform(v);
     this.despawn(playerX, playerZ, playerSpeedKmh);
     this.spawn(playerX, playerZ);
+  }
+
+  /**
+   * Traffic brakes for the player when the player stands (or drives) in a
+   * vehicle's path: ahead-distance based speed cap, reaching 0 at 6m. Uses
+   * the cached transform from the previous tick (16 ms stale — fine).
+   */
+  private yieldToPlayer(px: number, pz: number): void {
+    for (const v of this.vehicles) {
+      if (v.held) continue;
+      const dx = px - v.x;
+      const dz = pz - v.z;
+      const dist2 = dx * dx + dz * dz;
+      if (dist2 > 3600) continue; // beyond 60m — ignore
+      // direction of travel from cached heading
+      const dirX = Math.cos(v.headingRad);
+      const dirZ = Math.sin(v.headingRad);
+      const ahead = dx * dirX + dz * dirZ;
+      if (ahead <= 0) continue; // behind us
+      const lateral = Math.abs(dx * dirZ - dz * dirX);
+      if (lateral > 7) continue; // not in our path
+      const cap = Math.max(0, (ahead - 6) * 0.55) * 3.6; // m of clearance -> km/h
+      if (cap < v.speedKmh) v.speedKmh = cap;
+    }
   }
 
   /**

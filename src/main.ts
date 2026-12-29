@@ -135,6 +135,8 @@ class Game {
   private aircraftGearDown = true;
   private aircraftPropAngle = 0;
   private playerAircraftWeathering: ReturnType<typeof makeWeatheringMaps> | null = null;
+  /** smoothed control axes (analog ramping — raw keys are binary) */
+  private flightCtl = { pitch: 0, roll: 0, rudder: 0 };
 
   // wingman cinematic flyby
   private wingman: { pos: THREE.Vector3; vel: THREE.Vector3; active: boolean; nextIn: number } | null = null;
@@ -184,7 +186,7 @@ class Game {
 
     // --- quality: persisted settings -> renderer/clouds/particles/vegetation
     this.quality = loadQuality(await loadQualityFrom(this.saves));
-    this.clouds = new CloudLayer(this.rc.scene, { steps: this.quality.cloudSteps, segments: 48 });
+    this.clouds = new CloudLayer(this.rc.scene, { steps: this.quality.cloudSteps, segments: 48 }, this.rc.renderer);
     applyQuality(this.quality, {
       rc: this.rc,
       clouds: this.clouds,
@@ -822,13 +824,20 @@ class Game {
       if (this.input.throttleDown) this.aircraftThrottle = Math.max(0, this.aircraftThrottle - frameDt * 0.6);
       const flightInput: FlightInput = {
         throttle: this.aircraftThrottle,
-        elevator: this.input.pitch,
-        aileron: this.input.roll,
-        rudder: this.input.rudder,
+        elevator: this.flightCtl.pitch,
+        aileron: this.flightCtl.roll,
+        rudder: this.flightCtl.rudder,
         flaps: 0,
         gearDown: this.aircraftGearDown,
         brake: this.input.brakes ? 1 : 0,
       };
+      // analog ramping: exponential ease toward the raw key axes (~0.3s)
+      {
+        const k = Math.min(1, frameDt * 3.2);
+        this.flightCtl.pitch += (this.input.pitch - this.flightCtl.pitch) * k;
+        this.flightCtl.roll += (this.input.roll - this.flightCtl.roll) * k;
+        this.flightCtl.rudder += (this.input.rudder - this.flightCtl.rudder) * k;
+      }
       const ap = this.aircraft.position;
       const wind = this.weather.gustWind(this.profile.playtimeS, ap.y);
       const phStart = performance.now();

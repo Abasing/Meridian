@@ -198,3 +198,36 @@ describe('fleet turnover', () => {
     }
   });
 });
+
+describe('TrafficSystem: yields to the player', () => {
+  it('brakes for a player standing in its path and stops short', () => {
+    const t = new TrafficSystem(world());
+    for (let i = 0; i < 40; i++) t.update(0, 0, 0.25, 0);
+    expect(t.vehicles.length).toBeGreaterThan(0);
+    // pick a moving vehicle and teleport the player 25m ahead of it
+    const v = t.vehicles.find((x) => !x.held && x.speedKmh > 5)!;
+    expect(v).toBeTruthy();
+    const dirX = Math.cos(v.headingRad), dirZ = Math.sin(v.headingRad);
+    const px = v.x + dirX * 25, pz = v.z + dirZ * 25;
+    const speedBefore = v.speedKmh;
+    t.update(px, pz, 0.25, 0);
+    expect(v.speedKmh).toBeLessThan(speedBefore);
+    // after settling a few ticks the vehicle should crawl/stop before the player
+    for (let i = 0; i < 12; i++) t.update(px, pz, 0.25, 0);
+    const dist = Math.hypot(v.x - px, v.z - pz);
+    expect(v.speedKmh).toBeLessThan(12); // creeping, not cruising
+    expect(dist).toBeGreaterThan(4); // never reaches the player
+  });
+
+  it('ignores the player standing well off to the side', () => {
+    const t = new TrafficSystem(world());
+    for (let i = 0; i < 40; i++) t.update(0, 0, 0.25, 0);
+    const v = t.vehicles.find((x) => !x.held && x.speedKmh > 5)!;
+    const dirX = Math.cos(v.headingRad), dirZ = Math.sin(v.headingRad);
+    // 40m ahead but 30m to the side — outside the 7m path corridor
+    const px = v.x + dirX * 40 - dirZ * 30, pz = v.z + dirZ * 40 + dirX * 30;
+    const speedBefore = v.speedKmh;
+    t.update(px, pz, 0.25, 0);
+    expect(v.speedKmh).toBeCloseTo(speedBefore, 6);
+  });
+});
