@@ -400,12 +400,37 @@ export class UI {
   renderJournal(profile: Profile): void {
     this.show('journal');
     const found = DISCOVERIES.filter((d) => profile.discoveries.includes(d.id));
-    const p = this.panel('JOURNAL', `${found.length} / ${DISCOVERIES.length} discoveries · explorer rep ${profile.reputation.explorer}`);
+    const p = this.panel('JOURNAL', `${found.length} / ${DISCOVERIES.length} discoveries · ${profile.photos.length} photos · explorer rep ${profile.reputation.explorer}`);
     for (const d of found) {
       this.row(p, `<div><div class="t">${d.name}</div><div class="d">${d.blurb}</div></div>`);
     }
     if (!found.length) {
       this.row(p, `<div><div class="t">Nothing recorded yet.</div><div class="d">Vantara hides ruins, wrecks and viewpoints off every main road. Drive out and look.</div></div>`);
+    }
+    // photo gallery (P in free roam, ENTER captures)
+    if (profile.photos.length) {
+      const head = document.createElement('div');
+      head.className = 'ui-sub';
+      head.textContent = 'field photos';
+      head.style.marginTop = '14px';
+      p.appendChild(head);
+      const grid = document.createElement('div');
+      grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px';
+      for (const ph of [...profile.photos].reverse()) {
+        const cell = document.createElement('div');
+        cell.style.cssText = 'border:1px solid rgba(255,255,255,0.1);border-radius:6px;overflow:hidden;background:rgba(255,255,255,0.02)';
+        const img = document.createElement('img');
+        img.src = ph.data;
+        img.style.cssText = 'width:100%;display:block;aspect-ratio:16/9;object-fit:cover';
+        img.alt = ph.label;
+        const cap = document.createElement('div');
+        cap.style.cssText = 'padding:6px 8px;font-size:10px;color:#8a8f98;letter-spacing:0.08em';
+        const hh = Math.floor(ph.timeH), mm = Math.floor((ph.timeH % 1) * 60);
+        cap.textContent = `${ph.label} · ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ${ph.x},${ph.z}`;
+        cell.append(img, cap);
+        grid.appendChild(cell);
+      }
+      p.appendChild(grid);
     }
   }
 

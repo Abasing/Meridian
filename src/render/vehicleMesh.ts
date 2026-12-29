@@ -13,6 +13,8 @@ export interface VehicleView {
   update(v: VehicleEntity): void;
   /** Kinematic placement for AI/traffic cars (no physics body). */
   updateKinematic(x: number, y: number, z: number, headingRad: number): void;
+  /** Full-pose placement (replay playback): position + orientation. */
+  applyPose(x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number): void;
   dispose(): void;
 }
 
@@ -93,6 +95,27 @@ function buildWheelMesh(spec: VehicleSpec): THREE.Group {
   return g;
 }
 
+/** Shared rigid placement: root transform + wheels at spec conn points. */
+function applyPoseImpl(
+  x: number, y: number, z: number,
+  quat: THREE.Quaternion,
+  tmpPos: THREE.Vector3,
+  root: THREE.Group,
+  wheels: THREE.Group[],
+  spec: VehicleSpec,
+): void {
+  tmpPos.set(x, y, z);
+  root.position.copy(tmpPos);
+  root.quaternion.copy(quat);
+  const conn = spec.wheelConns;
+  for (let i = 0; i < 4; i++) {
+    const local = new THREE.Vector3(conn[i][0], conn[i][1] - spec.wheel.radius + 0.06, conn[i][2]);
+    local.applyQuaternion(quat).add(tmpPos);
+    wheels[i].position.copy(local);
+    wheels[i].quaternion.copy(quat);
+  }
+}
+
 /** Physics local axes: forward +X, up +Y. Three.js meshes match directly. */
 export function createVehicleView(spec: VehicleSpec, paint = 0xc23b22): VehicleView {
   const root = new THREE.Group();
@@ -142,17 +165,12 @@ export function createVehicleView(spec: VehicleSpec, paint = 0xc23b22): VehicleV
     },
     updateKinematic(x: number, y: number, z: number, headingRad: number) {
       // physics forward is +X: heading measured from +X around +Y
-      tmpPos.set(x, y, z);
       tmpQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), headingRad);
-      root.position.copy(tmpPos);
-      root.quaternion.copy(tmpQuat);
-      const conn = spec.wheelConns;
-      for (let i = 0; i < 4; i++) {
-        const local = new THREE.Vector3(conn[i][0], conn[i][1] - spec.wheel.radius + 0.06, conn[i][2]);
-        local.applyQuaternion(tmpQuat).add(tmpPos);
-        wheels[i].position.copy(local);
-        wheels[i].quaternion.copy(tmpQuat);
-      }
+      applyPoseImpl(x, y, z, tmpQuat, tmpPos, root, wheels, spec);
+    },
+    applyPose(x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number) {
+      tmpQuat.set(qx, qy, qz, qw);
+      applyPoseImpl(x, y, z, tmpQuat, tmpPos, root, wheels, spec);
     },
     dispose() {
       root.traverse((o) => {

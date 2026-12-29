@@ -36,6 +36,7 @@ import { TrafficSystem, parkedCars } from './sim/traffic';
 import { TrafficRenderer } from './render/trafficMeshes';
 import { DriftSession, grade, evaluateDriftEvent, type DriftEventDef } from './sim/drift';
 import { CharacterRig } from './game/character';
+import { ReplayRecorder, ReplayPlayer } from './sim/replay';
 import { BenchmarkHud, type PerfProbe } from './game/benchmark';
 import {
   applyQuality, loadQuality, loadQualityFrom, saveQuality,
@@ -118,6 +119,13 @@ class Game {
   private driftEvent: EventDef | null = null;
   private driftTimerS = 0;
 
+  // replay
+  private replay = new ReplayRecorder(45000);
+  private replayPlayer: ReplayPlayer | null = null;
+  private replayActive = false;
+  private replayOrbitAngle = 0;
+  private replayHud: HTMLDivElement | null = null;
+
   // career + persistence
   private profile: Profile = freshProfile();
   private saves: SaveManager | null = null;
@@ -128,6 +136,7 @@ class Game {
   // aviation
   private mode: 'drive' | 'fly' | 'foot' = 'drive';
   private foot: CharacterRig | null = null;
+  private footstepAcc = 0;
   private activeAircraftId: string | null = null;
   private aircraft: AircraftEntity | null = null;
   private aircraftView: AircraftView | null = null;
@@ -217,6 +226,8 @@ class Game {
         else if (this.mode === 'drive') this.exitToFoot();
         else this.enterNearbyVehicle();
       }
+      if (a === 'replay') this.toggleReplay();
+      if (a === 'capture' && this.photoMode) this.photoCaptureRequested = true;
     };
 
     window.addEventListener('keydown', () => this.audio.ensure(), { once: true });
@@ -798,6 +809,7 @@ class Game {
   private photoMode = false;
   private photoOrbit = { angle: 0.6, height: 3.2, dist: 9 };
   private photoHint: HTMLDivElement | null = null;
+  private photoCaptureRequested = false;
 
   /** P in free roam: freeze the world and orbit a cinematic camera. */
   private togglePhotoMode(): void {
@@ -809,7 +821,7 @@ class Game {
         this.photoHint.style.cssText = 'position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:40;color:#c8d2dc;background:rgba(8,11,15,0.7);border:1px solid rgba(255,255,255,0.1);padding:7px 16px;border-radius:6px;font-size:11px;letter-spacing:0.14em;pointer-events:none';
         document.body.appendChild(this.photoHint);
       }
-      this.photoHint.textContent = 'PHOTO MODE — ← → orbit · ↑ ↓ height · W/S zoom · P / ESC done';
+      this.photoHint.textContent = 'PHOTO MODE — ← → orbit · ↑ ↓ height · W/S zoom · ENTER capture · P / ESC done';
       this.photoHint.style.display = 'block';
       const fwd = this.car.forwardVec();
       this.photoOrbit.angle = Math.atan2(-fwd.z, fwd.x) + Math.PI * 0.75;
@@ -818,6 +830,60 @@ class Game {
       if (this.photoHint) this.photoHint.style.display = 'none';
       this.lastPerf = performance.now();
     }
+  }
+
+  /** Grab the rendered frame into the journal (downscaled JPEG). */
+  private capturePhoto(): void {
+    try {
+      const src = this.rc.renderer.domElement;
+      const w = 384;
+      const h = Math.round((src.height / src.width) * w);
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(src, 0, 0, w, h);
+      const data = c.toDataURL('image/jpeg', 0.72);
+      const p = this.car.position;
+      const label = `${this.worldModel.regionAt(p.x, p.z)?.name ?? 'Vantara'}`;
+      this.profile.photos.push({ data, x: Math.round(p.x), z: Math.round(p.z), timeH: this.worldTimeH, label });
+      while (this.profile.photos.length > 24) this.profile.photos.shift();
+      this.flashToast('Shot saved to the journal (Menu → Journal)');
+      void this.persist();
+    } catch {
+      this.flashToast('Capture failed (canvas unavailable)');
+    }
+  }
+
+  // ------------------------------------------------------------------ replay
+
+  /** T: play back the last ~45s of driving with a slow cinematic orbit. */
+  private toggleReplay(): void {
+    if (this.photoMode) this.togglePhotoMode();
+    if (this.replayActive) {
+      this.replayActive = false;
+      this.replayPlayer = null;
+      if (this.replayHud) this.replayHud.style.display = 'none';
+      el('hud').style.display = 'block';
+      this.lastPerf = performance.now();
+      return;
+    }
+    if (this.mode !== 'drive' || this.replay.count < 2) {
+      this.flashToast('Not enough driving recorded yet — drive a little first.');
+      return;
+    }
+    this.replayPlayer = new ReplayPlayer(this.replay.snapshot());
+    this.replayOrbitAngle = Math.PI * 0.4;
+    this.replayActive = true;
+    el('hud').style.display = 'none';
+    if (!this.replayHud) {
+      this.replayHud = document.createElement('div');
+      this.replayHud.style.cssText = 'position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:40;color:#c8d2dc;background:rgba(8,11,15,0.7);border:1px solid rgba(255,255,255,0.1);padding:7px 16px;border-radius:6px;font-size:11px;letter-spacing:0.14em;pointer-events:none';
+      document.body.appendChild(this.replayHud);
+    }
+    this.replayHud.textContent = 'REPLAY — T / ESC exit';
+    this.replayHud.style.display = 'block';
   }
 
   // ------------------------------------------------------------------ persistence
@@ -847,7 +913,7 @@ class Game {
     this.lastPerf = now;
     frameDt = Math.min(frameDt, 0.1);
 
-    const paused = this.screen !== 'none' || this.photoMode;
+    const paused = this.screen !== 'none' || this.photoMode || this.replayActive;
 
     if (!paused && this.mode === 'fly' && this.aircraft) {
       this.accumulator += frameDt;
@@ -939,11 +1005,22 @@ class Game {
         turn: this.input.footTurn,
         sprint: this.input.sprint,
       }, (x, z) => this.worldModel.terrainHeight(x, z));
-      void dist;
       const fp = this.foot.position;
       this.profile.pos = { x: fp.x, z: fp.z };
       this.profile.playtimeS += frameDt;
       this.traffic.update(fp.x, fp.z, frameDt, 0);
+      // footsteps: one sound per stride, tone by surface
+      if (dist > 0) {
+        this.footstepAcc += dist;
+        const stride = this.input.sprint ? 1.9 : 1.45;
+        if (this.footstepAcc >= stride) {
+          this.footstepAcc = 0;
+          const surf = this.worldModel.surfaceAt(fp.x, fp.z, this.worldModel.terrainHeight(fp.x, fp.z));
+          const hard = surf === SurfaceType.DryAsphalt || surf === SurfaceType.WetAsphalt
+            || surf === SurfaceType.Concrete || surf === SurfaceType.Ice;
+          this.audio.playFootstep(hard, this.input.sprint ? 1.15 : 0.9);
+        }
+      }
       void this.saves?.maybeAutosave(this.profile, this.profile.playtimeS);
     }
 
@@ -983,6 +1060,16 @@ class Game {
       this.tickContractAndFlight(frameDt);
       this.checkDiscoveries();
       this.profile.playtimeS += frameDt;
+      // replay ring buffer (drive mode, unpaused)
+      {
+        const q = this.car.rotationQuat;
+        const cpv = this.car.position;
+        this.replay.record({
+          tMs: Math.round(this.profile.playtimeS * 1000),
+          x: cpv.x, y: cpv.y, z: cpv.z,
+          qx: q.x, qy: q.y, qz: q.z, qw: q.w,
+        });
+      }
       void this.saves?.maybeAutosave(this.profile, this.profile.playtimeS);
 
       // ambient traffic advance + free-roam drift scoring
@@ -1062,7 +1149,23 @@ class Game {
     }
 
     // render
-    if (this.photoMode) {
+    if (this.replayActive && this.replayPlayer) {
+      // playback: pose from the recorder, slow cinematic orbit camera
+      const { pose, progress, done } = this.replayPlayer.update(frameDt * 1000);
+      this.view.applyPose(pose.x, pose.y, pose.z, pose.qx, pose.qy, pose.qz, pose.qw);
+      if (this.replayHud) {
+        this.replayHud.textContent = `REPLAY ${Math.round(progress * 100)}% · T / ESC exit`;
+      }
+      this.replayOrbitAngle += frameDt * 0.22;
+      const rp = pose;
+      this.rc.camera.position.set(
+        rp.x + Math.cos(this.replayOrbitAngle) * 11,
+        rp.y + 4.2,
+        rp.z - Math.sin(this.replayOrbitAngle) * 11,
+      );
+      this.rc.camera.lookAt(rp.x, rp.y + 0.8, rp.z);
+      if (done) this.toggleReplay();
+    } else if (this.photoMode) {
       // frozen world, orbiting cinematic camera around the car
       const orb = this.photoOrbit;
       orb.angle += this.input.photoOrbit * frameDt * 1.3;
@@ -1099,6 +1202,13 @@ class Game {
       this.camRig.update(frameDt, this.rc.camera, this.car);
     }
     this.rc.renderer.render(this.rc.scene, this.rc.camera);
+
+    // photo capture must happen in the same frame as the render (no
+    // preserveDrawingBuffer) — canvas would read back blank otherwise
+    if (this.photoCaptureRequested) {
+      this.photoCaptureRequested = false;
+      this.capturePhoto();
+    }
 
     // benchmark overlay
     if (this.bench.visible) {

@@ -290,6 +290,40 @@ export class AudioSystem {
     this.flybyVoice.update(relPos, relVel, spool);
   }
 
+  private stepBuf: AudioBuffer | null = null;
+
+  /**
+   * Procedural footstep: short filtered noise burst, pitched by surface
+   * (hard = bright band, soft = low thud) with per-step rate variation.
+   */
+  playFootstep(hardSurface: boolean, vol = 1): void {
+    if (!this.ctx || !this.enabled) return;
+    const ctx = this.ctx;
+    if (ctx.state === 'suspended') void ctx.resume();
+    if (!this.stepBuf) {
+      const len = Math.floor(ctx.sampleRate * 0.12);
+      this.stepBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = this.stepBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        const env = Math.pow(1 - i / len, 2.2);
+        d[i] = (Math.random() * 2 - 1) * env;
+      }
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = this.stepBuf;
+    src.playbackRate.value = 0.85 + Math.random() * 0.3;
+    const filt = ctx.createBiquadFilter();
+    filt.type = 'bandpass';
+    filt.frequency.value = hardSurface ? 950 + Math.random() * 250 : 460 + Math.random() * 160;
+    filt.Q.value = 1.1;
+    const g = ctx.createGain();
+    g.gain.value = (hardSurface ? 0.16 : 0.12) * vol;
+    src.connect(filt);
+    filt.connect(g);
+    g.connect(this.master!);
+    src.start();
+  }
+
   updateGame(dt: number, state: {
     engine?: { rpm: number; load: number; boost: number; vol: number };
     tires?: { slip: number; bumpiness: number; speedKmh: number; vol: number };

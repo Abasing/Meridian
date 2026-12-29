@@ -32,7 +32,7 @@ export const LICENSE_REQS: Record<LicenseId, LicenseReq> = {
 /** Position → payout multiplier (1st, 2nd, ...). */
 export const POSITION_MULTIPLIERS = [1.0, 0.62, 0.42, 0.28, 0.2, 0.15, 0.12, 0.1];
 const TIER_BASE: Record<number, number> = { 1: 900, 2: 2200, 3: 4200, 4: 7800 };
-const TIER_XP: Record<number, number> = { 1: 120, 2: 260, 3: 480, 4: 900 };
+const TIER_XP: Record<number, number> = { 1: 150, 2: 300, 3: 480, 4: 900 };
 
 export function eventPayout(e: EventDef, position: number, cleanBonus = true): { credits: number; xp: number } {
   const tier = e.rewardTier;
@@ -57,6 +57,15 @@ export interface OwnedVehicle {
   paint: number;
 }
 
+/** Journal photo: downscaled JPEG data URL + where/when it was taken. */
+export interface PhotoEntry {
+  data: string;
+  x: number;
+  z: number;
+  timeH: number;
+  label: string;
+}
+
 export interface Profile {
   version: number;
   name: string;
@@ -73,6 +82,7 @@ export interface Profile {
   championships: Record<string, number>; // seriesId -> stages completed
   records: Record<string, { bestTimeMs: number; bestPos: number }>;
   discoveries: string[];
+  photos: PhotoEntry[];
   equipment: { winch: boolean; fuelTank: boolean; tires: boolean; tools: boolean };
   worldTimeH: number;
 }
@@ -103,6 +113,7 @@ export function freshProfile(name = 'Rookie'): Profile {
     championships: {},
     records: {},
     discoveries: [],
+  photos: [],
     equipment: { winch: false, fuelTank: false, tires: false, tools: false },
     worldTimeH: 9,
   };
