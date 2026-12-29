@@ -1,116 +1,111 @@
 # MERIDIAN — Engineering Context (SESSION RECOVERY DOCUMENT)
 
-> **If you are a new session/developer resuming this project: read this file first, then PROGRESS.md.**
-> This document is the single source of truth for architecture, decisions and current state.
+> **If you are a new session/developer resuming this project: read this first, then PROGRESS.md.**
+> This document is the single source of truth for architecture, decisions, and current state.
 > Update it every time a decision is made or a milestone is reached. Push immediately after updating.
 
 ## 1. What this project is
 
-**MERIDIAN** — single-player, offline, open-world motorsport RPG in **Unreal Engine 5.9**.
+**MERIDIAN** — single-player, offline, open-world motorsport RPG built with **Three.js + TypeScript + Vite**.
 Three careers in ONE world + ONE economy + ONE save:
 
-- **GROUND**: circuit/street racing, time trials, drift, rally (incl. snow rally), hill climb, drag, off-road, vehicle engineering/tuning (engine, turbo, transmission, differential, suspension, brakes, tires, aero, weight, cooling).
+- **GROUND**: circuit/street racing, time trials, drift, rally (incl. snow rally), hill climb, drag, off-road, vehicle engineering/tuning.
 - **AIR**: real flight model (lift, drag, AoA, stall, control surfaces, ground effect, wind), prop trainers → jets, flight challenges, licenses.
 - **EXPEDITION**: exploration reputation, discoveries/journal, recovery & delivery contracts, specialized equipment (winch, fuel, tires), hidden roads/landmarks.
 
 Philosophy: fun at 10 min / 10 h / 100 h. Skill + exploration + engineering progression, no grind walls. Original identity — no copied games/brands.
 
-## 2. Hard engineering decisions (DO NOT RELITIGATE WITHOUT EVIDENCE)
+## 2. Directive history (technology decisions — DO NOT RELITIGATE)
 
-| Decision | Rationale |
-|---|---|
-| Engine = **Unreal Engine 5.9** (user directive, final) | Nanite/Lumen/VSM/Water/Niagara/Chaos/WorldPartition/MetaSounds/EnhancedInput — use stock systems. NEVER rebuild renderer/physics/animation. |
-| C++ for gameplay systems; Blueprint only for composition | User directive. |
-| **`Source/Meridian/Core/` = engine-independent C++17 kernel** | Original sandbox cannot run UE (8 GB RAM, 2 CPU, 7.7 GB disk, no GPU). Core code must compile & be tested with plain g++ (works everywhere, incl. CI ubuntu runners). UE module compiles the same sources via UBT. |
-| Player vehicle physics = **Chaos Vehicles** (UChaosWheeledVehicleMovementComponent / UVehicleSimulationBase) | Directive: do not replace Chaos. |
-| Aircraft = forces computed by Core `AeroModel`, **applied to Chaos rigid body** via `AddForce/AddTorque` on a physics-enabled root component | Directive-compliant custom aero. |
-| AI opponents = spline racing-line followers w/ curvature speed profiles from Core | Functional, cheap, robust; Chaos vehicle AI is prohibitively unstable for full grids. |
-| Persistence = core-serialized **versioned binary blob** stored inside UE `USaveGame`; transactional write + 3 rotating backups | UE SaveGame handles platform storage; core handles schema/migrations/tests. |
-| All assets procedural/original or properly-licensed | No copied IP. Blender for original models once editor available. |
-| Rendering features: Lumen (software GI default, HW RT optional), Nanite on, VSM on, TSR; scalability presets Low→Ultra | No hardware-RT requirement (directive §5). |
-| Game name: **MERIDIAN**. World: continent of **Vantara** | Original identity. |
+1. Original spec: open-world motorsport RPG, offline, three careers (authoritative for FEATURES).
+2. Directive v2: Unreal Engine 5.9, C++ — **superseded**.
+3. Directive v3 (CURRENT, final): **Three.js + TypeScript + Vite; Rapier or Jolt (benchmark decides); WebGL2 baseline; IndexedDB; Web Audio; Blender/GLTF assets. No UE/Unity/Rust engine/custom physics/rendering. Maximum reuse of established open source; research-first (≥25 projects inspected, record in docs/OPEN_SOURCE_RESEARCH.md); measured Rapier-vs-Jolt comparison in a working vehicle prototype.**
+   - Feature requirements from the original spec remain fully authoritative.
+   - Preserve RX-7-class flagship target ~223k triangles where justified (LOD'd), plus LOD/compression/instancing.
+   - GTX-1070-class GPU must have a viable configuration. No hardware RT assumed.
+   - Offline PWA + optional Tauri packaging. No mandatory native toolchain.
+   - A C++ core (Types/Math/Surface) was written pre-pivot; its algorithms were ported to `src/sim/` TS modules. UE files removed from working tree (recoverable in git history, commit 15b6e16).
 
-**Never**: custom renderer, custom physics engine, Rust/wgpu/Bevy (explicitly rejected by user), network features, microtransactions, loot boxes, online unlocks.
+## 3. Environment report (2026-12-30)
 
-## 3. Exact missing prerequisites (environment report, 2026-12-30)
+- Node v24.24.0, npm 11.21.3, bun 1.3.14 — full JS toolchain present.
+- Sandbox: 2 CPU, 8 GB RAM, ~7.7 GB disk, NO GPU, Debian 13. Consequences:
+  - Vite builds and vitest run fine.
+  - **No local WebGL rendering** — visual verification via headless-browser screenshots (SwiftShader) where possible, else CI.
+  - GitHub Actions CI: node jobs run tests/build; artifact = built `dist/` zip. Optional Playwright headless job.
+- Repo: https://github.com/Abasing/Meridian (public, branch main). GitHub token lives OUTSIDE the repo at /home/z/.ghtoken (never commit).
 
-Dev sandbox cannot run UE 5.9: no engine installed, 7.7 GB free disk (need ~60 GB), 8 GB RAM (need 32 GB), 2 CPU cores, no GPU, Debian Linux without sudo. **Consequence**: UE-side code is written carefully against UE 5.9 APIs but CANNOT be compiled/validated here; it must be compiled on a machine with UE 5.9 (user's Windows PC or GitHub runner with engine access). Core kernel IS compiled and tested here (g++/make, C++17).
-
-Windows CI: `windows-build.yml` builds+packages when a runner has UE 5.9 (set repo variable `UE_PATH` to engine root, or use a self-hosted runner). Epic's official binary distribution requires accepting the EULA via Epic credentials — cannot be automated on public runners without them (documented, not faked).
-
-## 4. Architecture
+## 4. Architecture (Three.js stack)
 
 ```
-Source/Meridian/Core/        ← PURE C++17, NO UE INCLUDES (tested by make test)
-  include/meridian/*.h
-  src/*.cpp
-  tests/test_runner.cpp      ← tiny test harness, no deps
-Source/Meridian/             ← UE game module (Meridian.Build.cs compiles Core too)
-Source/Meridian/.../         actors: MeridianVehicle (Chaos), MeridianAircraft (forces→Chaos),
-                             MeridianSaveGame, MeridianGameInstance, MeridianCharacter,
-                             MeridianGameMode, HUD (Canvas-based first pass, UMG later)
-Config/                      DefaultEngine.ini (Lumen/Nanite/VSM/TSR, Chaos substepping),
-                             DefaultInput.ini (EnhancedInput), DefaultScalability.ini, DefaultGame.ini
+src/
+  main.ts            bootstraps renderer, world, game loop (fixed-timestep sim + interpolated render)
+  sim/               ENGINE-AGNOSTIC simulation core (no three imports; vitest-tested)
+    math.ts          Vec2/Vec3, spline (arc-length Catmull-Rom), noise/fbm, curve lookup
+    surface.ts       friction model: surface × tire compound × wetness × snow depth/freshness × temperature
+    vehicle.ts       vehicle tuning data structures + semi-implicit integration helpers, telemetry types
+    engine.ts        torque curves, gearbox, clutch, turbo spool/lag, rotary profile, cooling/wear
+    aero.ts          aircraft forces (lift/drag/stall/ground effect/thrust) consumed by physics backend
+    snow.ts          snow accumulation/compaction/deformation field (persistent tracks, world-space)
+    weather.ts       weather state machine + wind/gusts + temperature model
+    economy.ts       prices, payouts, repair costs, sell-back
+    careers.ts       XP, licenses, reputation, unlocks, championships
+    save.ts          profile schema + migrations + IndexedDB transactional writes + 3 rotating backups + checksum
+    worldgen.ts      deterministic world layout: regions, roads (splines), cities, airfields, discoveries, events, contracts
+    ai.ts            racing-line speed profiles, traffic AI logic (pure; physics binding elsewhere)
+  physics/           Rapier/Jolt binding: vehicle raycast suspension + tire model, aircraft rigid body
+  world/             terrain chunk streaming (LOD), roads meshes, vegetation instancing, city blocks, props
+  render/            three setup: renderer, sky/atmosphere, CSM shadows, water, particles, post stack, LOD hooks
+  ui/                HUD + menus (DOM/Canvas overlay; premium dark minimal)
+  audio/             Web Audio synth: engine (RPM/load/turbo), tire, wind, surfaces, aircraft, ambience
+  game/              game state machine, careers orchestration, events, input, cameras, save orchestration
+scripts/             physics benchmark (rapier vs jolt), asset tooling
+tests/               vitest unit tests mirroring sim modules
 ```
 
-### Core kernel modules (state as implemented — update as added)
+Key mandates honored:
+- **Fixed-timestep simulation** (e.g., 120 Hz physics substeps) with interpolation for rendering.
+- **Raycast vehicle** on physics-backend rigid body: 4 suspension rays (spring/damper/anti-roll), slip-ratio/slip-angle tire forces, engine+gearbox+diff torque split, downforce/drag; surface-dependent grip from `sim/surface.ts`.
+- **Aircraft**: aerodynamic forces applied to rigid body via backend; distinct aircraft params; stall + ground effect + wind/gusts from `sim/weather.ts`.
+- **Terrain**: chunked, LOD'd, deterministic (`worldgen.ts` seeds); roads are designed splines (not pure noise); terrain physics collision synchronized with render chunks.
+- **Snow**: hybrid — low-res persistent world-space deformation field (`sim/snow.ts`) feeds physics grip + GPU visual displacement; tire tracks persist; ice/packed/fresh differ mechanically and visually.
+- **Water**: selective planar reflections + SSR where justified; frozen lakes drivable (physics surface = ice).
+- **Saves**: IndexedDB, transactional, versioned, 3 backup generations, migrations, corruption recovery, autosave.
+- **Performance**: instancing, three-mesh-bvh for queries, LOD, object pooling, adaptive quality; benchmark scene tracked in `scripts/`.
 
-| Module | Purpose | Notes |
-|---|---|---|
-| `Types.h` | fixed-point-free math primitives, constants | glam-free; own Vec2/Vec3 minimal |
-| `Math.cpp` | splines (Catmull-Rom), curvature, easing, noise | |
-| `Surface.h/.cpp` | friction tables (dry/wet asphalt, gravel, dirt, mud, fresh/compacted snow, ice) × tire compounds | snow depth → grip curve |
-| `Engine.cpp` | engine sim: torque curve, gearbox, clutch, **rotary engine profile** (high-rev, smooth torque, turbo lag model) | drives AI, audio params, tuning preview |
-| `RacingLine.cpp` | spline racing line + curvature-based speed profile (AI target speeds, time-trial validation) | |
-| `Aero.cpp` | aircraft aerodynamics: lift/drag/AoA/stall/wind/ground-effect → force+torque request struct | UE applies to Chaos body |
-| `Snow.cpp` | snow accumulation/compaction/deformation field (CPU model; UE renders + samples) | persistent tracks |
-| `Economy.cpp` | money, prices, sell-back, contract payouts, repair costs | |
-| `Careers.cpp` | XP/levels, licenses, reputation, championship state, unlock rules | |
-| `Weather.cpp` | weather state machine + transitions (clear/cloudy/rain/fog/storm/snow), wetness/ice/snow depth evolution | |
-| `Save.cpp` | versioned save schema, migrations, checksum, transactional write, backup rotation | |
-| `Content/World.cpp` | world layout DATA: regions, cities, roads (splines), events, airfields, discoveries, contracts | Vantara continent |
-| `Content/Vehicles.cpp` | vehicle catalog DATA (original names/stats/tuning) incl. flagship rotary "Kagayaki RS-9" | |
+## 5. Content design (all ORIGINAL names)
 
-### UE-side integration points (to compile with engine present)
+- **World: continent of Vantara** (~8×8 km, deterministic from seed):
+  - Center: **Meridian City** (grid streets, industrial docks, race circuit) at (0,0).
+  - Highway ring (~2 km radius) + coast road south (Aldermere Bay), desert east (**Oskaran Dunes**), forest west (**Verdanwood**), mountains north (**Cinderpeak**, frozen lake **Vetrost**, switchback pass).
+  - Airfields: Meridian Intl (paved, city), Verdanwood Strip (grass), Cinderpeak Alpine (high elevation, short), Oskaran Sandstrip (abandoned — expedition discovery).
+  - ~24 named discoveries, ~12 contracts, ~20 events across 3 careers.
+- **Vehicles** (original): Tern C40 (starter hatch) ₡0 (given), Grit K-7 pickup, Vela GT-S, Boreal RS (rally AWD), Titan V8 muscle, **Kagayaki RS-9** (flagship rotary sports car, ~223k-tri high-detail LOD0), Aurelia SC1 supercar, Nomad 6x6 expedition truck.
+- **Aircraft**: Sparrow 152 (trainer), Kestrel SR (high-perf prop), Vanguard T-2 (jet trainer), Zenith F/X (fighter).
+- **Currency**: Credits (₡). Start ₡7,500.
 
-- `MeridianVehicle` : `AWheeledVehiclePawn` + `UChaosWheeledVehicleMovementComponent` — applies Core tuning params; snow grip via CustomChaosVehicleMaterial/friction scale driven by Core `Surface`.
-- `MeridianAircraft` : physics root (SimulatePhysics) + `AddForce/AddTorqueInLocalSpace` from Core `Aero` each tick.
-- `MeridianGameInstance` : owns save load/store, career state, weather, events; tickable.
-- Input: EnhancedInput actions created in code (no asset dependency).
+## 6. Save schema (v1)
 
-## 5. Content design (name everything ORIGINAL)
+profile: { version, name, credits, playtimeS, pos, heading, vehicles: [{ id, upgrades{engine,turbo,trans,diff,susp,brakes,tires,aero,weight,cooling}, condition{engine,susp,tires,body}, odometerKm, paint }], aircraft: [{ id, condition, hours }], activeVehicle, licenses{ground,drift,rally,airStudent,airPrivate,airCommercial}, xp{ground,air,expedition}, reputation{racer,pilot,explorer}, championships{seriesId→stage}, records{eventId→{bestTimeMs,bestPos}}, discoveries[], journal[], equipment{winch,fuelTank,tires,tools}, worldTimeH, weather, settings }.
+Migrations: additive; `migrateN_to_N1` chain; unknown fields preserved. Integrity: FNV-1a checksum over canonical JSON string. IDB stores: `meridian` → `saves` (keys `profile:current`, `profile:backup1..3`), `settings`, `records`.
 
-- **World Vantara** (~8×8 km): North = Cinderpeak mountains (snow, frozen lake Vetrost), West = Verdanwood forest + rally stages, East = dune sea Oskaran desert, South = coast (Aldermere bay), Center = capital **Meridian City** (grid streets, industrial docks) + highway ring + airfields: MC Intl (city), Verdanwood Strip (grass), Cinderpeak Alpine (elevation!), Oskaran Sandstrip (abandoned — discovery).
-- **Vehicles** (original): *Tern C40* (starter hatch), *Grit K-7* pickup, *Vela GT-S* sports coupe, *Kagayaki RS-9* (flagship rotary, high-detail), *Boreal RS* rally AWD, *Titan V8* muscle, *Aurelia SC1* supercar, *Nomad 6x6* expedition truck, *Condor H2* helicopter? (keep fixed-wing: *Sparrow 152* trainer, *Kestrel SR* high-perf prop, *Vanguard T-2* jet trainer, *Zenith F/X* fighter).
-- **Currency**: Credits (₡). Start ₡7,500 + Tern C40. Pay from events/contracts/discoveries.
+## 7. Session workflow rules
 
-## 6. Save schema (v1 fields)
-
-profile: version, name, credits, playtime_s, position+heading, vehicles[](id, upgrades{engine,turbo,trans,diff,susp,brakes,tires,aero,weight,cooling}, condition{engine,susp,tires,body}, odometer, paint), aircraft[], active_vehicle, licenses{ground,drift,rally,air_private,air_commercial}, xp{ground,air,expedition}, reputation{racer,pilot,explorer}, championships{series_id→stage}, events_completed{id→best_time/best_pos}, discoveries[id], journal entries, equipment{winch,fuel_tank,tires}, settings, weather+world time, snow state seed.
-Migration policy: v1+ additive; migrate_x_to_y() chain; unknown fields preserved via binary length-prefixed records.
-
-## 7. Workflow rules for every session
-
-1. **PUSH after every meaningful chunk.** Sandbox may recycle anytime.
-2. Run `make test` before every push. CI must stay green.
-3. Update PROGRESS.md (changelog) + this CONTEXT.md (state & decisions) in the same commit as code.
-4. UE-side code must compile-blind-safe: only stable UE 5.x APIs, no exotic plugins; mark any uncertain API with `// VERIFY(UE5.9)` comment so the engine-side compile pass can sweep them.
-5. Never commit secrets (GitHub token is in `/home/z/.ghtoken` OUTSIDE the repo; never inside).
+1. **PUSH after every meaningful chunk** — sandbox may recycle anytime.
+2. `npm test` green before every push; keep CI green.
+3. Update PROGRESS.md + this file in the same commit as the code they describe.
+4. Never commit secrets. Never claim a feature works without a test/executable verification path.
+5. Research honesty: only record inspections that actually happened (agent or self), in OPEN_SOURCE_RESEARCH.md.
 6. Commit attribution: end messages with `Co-Authored-By: Z CLI <noreply@z.ai>`.
 
-## 8. GitHub
+## 8. Current state & next steps (strike through when done)
 
-- Repo: https://github.com/Abasing/Meridian (public)
-- Branch: `main`
-- CI: core-tests.yml (green gate), windows-build.yml (needs UE-capable runner; workflow_dispatch + on main push, skips gracefully without engine with clear log message)
-- Release: windows-build produces distributable zip artifact when engine present.
-
-## 9. Next steps (maintained — strike through when done, add new)
-
-1. [x] Repo + docs + context recovery doc
-2. [ ] Core kernel: math/splines/surfaces → engine/racingline → economy/careers/save + tests green
-3. [ ] World content data (Vantara: roads/events/airfields/discoveries) in Core
-4. [ ] UE-side source files (vehicle/aircraft/save/gameinstance/input/game mode) written
-5. [ ] Config files (engine/input/scalability) complete
-6. [ ] CI green on core; windows-build scaffold validated (dry-run logic)
-7. [ ] Once UE available: compile sweep of `// VERIFY(UE5.9)` markers, editor content pass (map, materials, Niagara), first playable vertical slice
+1. [x] Repo + context doc; stack pivot committed
+2. [ ] OPEN_SOURCE_RESEARCH.md from real inspections (3 agents running: vehicle physics repos, world/water/snow repos, library ecosystem)
+3. [ ] npm scaffold + deps pinned + lockfile
+4. [ ] Physics benchmark: Rapier vs Jolt headless vehicle (stability metrics + steps/s) → choose backend → record in research doc
+5. [ ] sim/ modules ported + unit tests (math, surface, engine, snow, weather, economy, careers, save)
+6. [ ] Vehicle physics prototype in-game (raycast suspension + tire model) → driveable
+7. [ ] World: terrain streaming + roads + city + sky/day-night
+8. [ ] Careers/events/economy UI (garage, mission board, map)
+9. [ ] Snow rally systems; water; aircraft; expedition; audio; character; polish; package

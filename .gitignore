@@ -1,25 +1,8 @@
-# UE-specific
-Binaries/
-DerivedDataCache/
-Intermediate/
-Saved/
-Build/
-Packaged/
-PackagedReleases/
-*.sln
-*.suo
-*.VC.db
-*.VC.opendb
-.vs/
-.idea/
-.vscode/
-*.code-workspace
+node_modules/
+dist/
+dist-ssr/
+coverage/
+.vite/
+*.local
 *.log
-
-# OS
 .DS_Store
-Thumbs.db
-
-# Local save/game data produced by running the game
-saves/
-*.mdmp
