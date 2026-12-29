@@ -9,6 +9,8 @@ export interface VehicleView {
   root: THREE.Group;
   wheels: THREE.Group[];
   update(v: VehicleEntity): void;
+  /** Kinematic placement for AI/traffic cars (no physics body). */
+  updateKinematic(x: number, y: number, z: number, headingRad: number): void;
   dispose(): void;
 }
 
@@ -128,6 +130,20 @@ export function createVehicleView(spec: VehicleSpec, paint = 0xc23b22): VehicleV
         if (i < 2) w.rotateOnWorldAxis(yAxis, -ws.steering);
         qSpin.setFromAxisAngle(zAxis, -ws.spin);
         w.quaternion.multiply(qSpin);
+      }
+    },
+    updateKinematic(x: number, y: number, z: number, headingRad: number) {
+      // physics forward is +X: heading measured from +X around +Y
+      tmpPos.set(x, y, z);
+      tmpQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), headingRad);
+      root.position.copy(tmpPos);
+      root.quaternion.copy(tmpQuat);
+      for (let i = 0; i < 4; i++) {
+        const ws = i < 2 ? [1.3, -0.28] : [-1.3, -0.28];
+        const local = new THREE.Vector3(1.3, ws[1], i % 2 === 0 ? -0.75 : 0.75);
+        local.applyQuaternion(tmpQuat).add(tmpPos);
+        wheels[i].position.copy(local);
+        wheels[i].quaternion.copy(tmpQuat);
       }
     },
     dispose() {

@@ -1,7 +1,8 @@
 // Real Rapier physics tests: the same entities the game uses, run headless.
 import { describe, it, expect, beforeAll } from 'vitest';
 import { initRapier, PhysicsWorld, DT } from '../src/physics/world';
-import { VehicleEntity, STARTER_HATCH } from '../src/physics/vehicle';
+import { VehicleEntity } from '../src/physics/vehicle';
+import { STARTER_HATCH } from '../src/sim/vehicleCatalog';
 
 let world: PhysicsWorld;
 let car: VehicleEntity;

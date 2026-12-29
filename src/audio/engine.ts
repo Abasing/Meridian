@@ -254,19 +254,25 @@ export class AudioSystem {
   private aircraftVoice: AircraftVoice | null = null;
   enabled = true;
 
-  /** Must be called from a user-gesture handler. */
+  /** Must be called from a user-gesture handler. Never throws — environments
+   *  without audio devices (headless CI) must not break the game. */
   ensure(): void {
     if (this.ctx) return;
-    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Ctx) return;
-    this.ctx = new Ctx();
+    try {
+      const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return;
+      this.ctx = new Ctx();
     this.master = this.ctx.createGain();
     this.master.gain.value = 0.8;
     this.master.connect(this.ctx.destination);
-    this.engineVoice = new EngineVoice(this.ctx, this.master, { pitchScale: 1.0, brightness: 0.6, rotary: false, hasTurbo: false });
-    this.tireVoice = new TireVoice(this.ctx, this.master);
-    this.windVoice = new WindVoice(this.ctx, this.master);
-    this.aircraftVoice = new AircraftVoice(this.ctx, this.master);
+      this.engineVoice = new EngineVoice(this.ctx, this.master, { pitchScale: 1.0, brightness: 0.6, rotary: false, hasTurbo: false });
+      this.tireVoice = new TireVoice(this.ctx, this.master);
+      this.windVoice = new WindVoice(this.ctx, this.master);
+      this.aircraftVoice = new AircraftVoice(this.ctx, this.master);
+    } catch {
+      // audio unavailable — game continues silently
+      this.ctx = null;
+    }
   }
 
   setEngineProfile(params: EngineAudioParams): void {

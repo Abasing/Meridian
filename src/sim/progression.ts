@@ -4,6 +4,8 @@
 
 import { clamp } from './math';
 import { VEHICLE_ECONOMY, VEHICLE_SPECS, upgradeCost, type Upgrades, MAX_UPGRADE_LEVEL } from './vehicleCatalog';
+
+export { upgradeCost };
 import type { EventDef } from './worldgen';
 
 export const XP_LEVELS = [0, 1000, 3000, 8000, 20000, 50000, 120000];

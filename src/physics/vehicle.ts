@@ -9,33 +9,12 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsWorld } from './world';
 import { LAYER } from './world';
-import { Drivetrain, makePistonEngine, makeStreetGearbox, makeSportGearbox, defaultDrivetrainState, type EngineParams, type GearboxParams } from '../sim/engine';
-import { evaluateSurface, makeSurfaceState, type SurfaceState, TireCompound } from '../sim/surface';
+import { Drivetrain, defaultDrivetrainState } from '../sim/engine';
+import { evaluateSurface, makeSurfaceState, type SurfaceState, type TireCompound } from '../sim/surface';
 import { clamp, lerp } from '../sim/math';
 
-export interface VehicleSpec {
-  id: string;
-  name: string;
-  massKg: number;
-  /** chassis half-extents (x=length/2, y=height/2, z=width/2). */
-  halfExtents: { x: number; y: number; z: number };
-  comOffsetY: number; // negative = lower (stability)
-  wheel: { radius: number; width: number; restLength: number; maxTravel: number };
-  suspension: { stiffness: number; dampingCompression: number; dampingRelaxation: number; maxForce: number };
-  /** wheel connection points in chassis space [x, y, z] (FL, FR, RL, RR). */
-  wheelConns: Array<[number, number, number]>;
-  steerMax: number;
-  brakeTorque: number;
-  handbrakeTorque: number;
-  engine: EngineParams;
-  gearbox: GearboxParams;
-  drivetrain: 'rwd' | 'fwd' | 'awd';
-  defaultTires: TireCompound;
-  /** downforce coefficient (N per (m/s)^2). */
-  downforceCoeff: number;
-  /** aerodynamic drag coefficient ~ F = cd*0.5*rho*A*v^2 collapsed. */
-  dragCoeff: number;
-}
+export type { VehicleSpec } from '../sim/vehicleCatalog';
+import type { VehicleSpec } from '../sim/vehicleCatalog';
 
 export interface VehicleInput {
   throttle: number;    // 0..1
@@ -310,42 +289,3 @@ export class VehicleEntity {
   }
 }
 
-// ---------------------------------------------------------------- catalog (v0: three vehicles to prove feel differences)
-
-export const STARTER_HATCH: VehicleSpec = {
-  id: 'tern_c40', name: 'Tern C40', massKg: 980,
-  halfExtents: { x: 1.9, y: 0.55, z: 0.8 }, comOffsetY: -0.15,
-  wheel: { radius: 0.31, width: 0.2, restLength: 0.35, maxTravel: 0.22 },
-  suspension: { stiffness: 28, dampingCompression: 0.5, dampingRelaxation: 0.7, maxForce: 42000 },
-  wheelConns: [[1.15, -0.2, -0.72], [1.15, -0.2, 0.72], [-1.15, -0.2, -0.72], [-1.15, -0.2, 0.72]],
-  steerMax: 0.55, brakeTorque: 1600, handbrakeTorque: 2200,
-  engine: makePistonEngine(165, 6400, null),
-  gearbox: makeStreetGearbox(), drivetrain: 'fwd', defaultTires: TireCompound.Street,
-  downforceCoeff: 0.55, dragCoeff: 0.42,
-};
-
-export const FLAGSHIP_ROTARY: VehicleSpec = {
-  id: 'kagayaki_rs9', name: 'Kagayaki RS-9', massKg: 1290,
-  halfExtents: { x: 2.15, y: 0.42, z: 0.85 }, comOffsetY: -0.22,
-  wheel: { radius: 0.33, width: 0.26, restLength: 0.3, maxTravel: 0.18 },
-  suspension: { stiffness: 42, dampingCompression: 0.75, dampingRelaxation: 0.95, maxForce: 60000 },
-  wheelConns: [[1.34, -0.18, -0.78], [1.34, -0.18, 0.78], [-1.34, -0.18, -0.78], [-1.34, -0.18, 0.78]],
-  steerMax: 0.5, brakeTorque: 3200, handbrakeTorque: 3600,
-  engine: makeRotaryEngineRef(),
-  gearbox: makeSportGearbox(), drivetrain: 'rwd', defaultTires: TireCompound.Sport,
-  downforceCoeff: 1.7, dragCoeff: 0.36,
-};
-
-// rotary engine params for the flagship (kept explicit for clarity)
-function makeRotaryEngineRef(): EngineParams {
-  return {
-    idleRpm: 900, redlineRpm: 9200, peakTorqueNm: 294, inertia: 0.09,
-    engineBrakeNm: 30, rotary: true,
-    torqueCurve: [
-      { x: 600, y: 0.42 }, { x: 1840, y: 0.62 }, { x: 3680, y: 0.85 },
-      { x: 5520, y: 0.97 }, { x: 7360, y: 1.0 }, { x: 9200, y: 0.95 },
-    ],
-    turbo: { maxBoostBar: 0.95, spoolRpm: 2400, fullBoostRpm: 3900, lagS: 0.4 },
-    overheatC: 112,
-  };
-}

@@ -57,14 +57,20 @@ class IdbStorage implements SaveStorage {
 
   async pushCurrent(rec: SaveRecord): Promise<void> {
     const db = await this.db;
+    // IndexedDB transactions auto-close when you await mid-transaction —
+    // read everything FIRST, then write all rotations in one sync block.
+    const [b1, b2, cur] = await Promise.all([
+      db.get(STORE, BACKUP(1)),
+      db.get(STORE, BACKUP(2)),
+      db.get(STORE, CURRENT),
+    ]);
     const tx = db.transaction(STORE, 'readwrite');
-    for (let i = BACKUPS; i > 1; i--) {
-      const prev = await db.get(STORE, BACKUP(i - 1));
-      if (prev) tx.store.put(prev, BACKUP(i));
-    }
-    const cur = await db.get(STORE, CURRENT);
-    if (cur) tx.store.put(cur, BACKUP(1));
-    tx.store.put(rec, CURRENT);
+    const store = tx.objectStore(STORE);
+    // rotate: backup3 := backup2, backup2 := backup1, backup1 := current
+    if (b2) store.put(b2, BACKUP(3));
+    if (b1) store.put(b1, BACKUP(2));
+    if (cur) store.put(cur, BACKUP(1));
+    store.put(rec, CURRENT);
     await tx.done;
   }
 }

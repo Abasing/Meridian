@@ -1,25 +1,45 @@
 // MERIDIAN - main.ts
-// Bootstrap: rapier -> renderer -> world (terrain streaming + roads) ->
-// vehicle -> game loop. Fixed-timestep sim (120 Hz) + per-frame rendering.
+// Game orchestration: renderer + physics + world + careers + races + UI +
+// persistence. Fixed-timestep sim (120 Hz) with per-frame rendering.
 
 import * as THREE from 'three';
 import { initRapier, PhysicsWorld, DT, MAX_SUBSTEPS } from './physics/world';
-import { VehicleEntity, STARTER_HATCH, FLAGSHIP_ROTARY, type VehicleInput, type VehicleSpec } from './physics/vehicle';
+import { VehicleEntity, type VehicleInput } from './physics/vehicle';
+import { STARTER_HATCH, FLAGSHIP_ROTARY, PICKUP, RALLY_AWD, MUSCLE, SUPERCAR, EXPEDITION_TRUCK, applyUpgrades, type VehicleSpec } from './sim/vehicleCatalog';
 import { createRenderer, setSunAngle } from './render/renderer';
 import { createVehicleView, type VehicleView } from './render/vehicleMesh';
 import { InputState } from './game/input';
 import { CameraRig } from './game/camera';
 import { AudioSystem, engineAudioParams } from './audio/engine';
-import { buildWorldModel, WorldModel } from './sim/worldgen';
-import { makeSurfaceState } from './sim/surface';
+import { buildWorldModel, WorldModel, DISCOVERIES, type EventDef } from './sim/worldgen';
+import { makeSurfaceState, SurfaceType } from './sim/surface';
 import { WeatherSystem } from './sim/weather';
 import { TerrainStreamer } from './world/terrain';
 import { RoadRenderer } from './world/roads';
 import { PropsWorld } from './world/props';
 import { WeatherFx } from './render/weatherFx';
 import { WaterRenderer } from './render/water';
+import { RaceSession, type RacerState } from './sim/racing';
+import { SaveManager } from './sim/save';
+import {
+  freshProfile, addXp, addReputation, eventPayout, buyUpgrade,
+  repairVehicle, sellVehicle, buyVehicle, grantLicense, applyWear,
+  type Profile,
+} from './sim/progression';
+import { UI, type UIScreen } from './game/ui';
 
 function el(id: string): HTMLElement { return document.getElementById(id)!; }
+
+const CATALOG: ReadonlyMap<string, VehicleSpec> = new Map(
+  [STARTER_HATCH, FLAGSHIP_ROTARY, PICKUP, RALLY_AWD, MUSCLE, SUPERCAR, EXPEDITION_TRUCK].map((v) => [v.id, v]),
+);
+const AI_PAINTS = [0x2f6f4f, 0x7a3f9d, 0xc2701e, 0x3d6fa8, 0x9d2f45, 0x8a8f98];
+
+function rivalSpec(tier: number): VehicleSpec {
+  if (tier >= 3) return SUPERCAR;
+  if (tier === 2) return MUSCLE;
+  return STARTER_HATCH;
+}
 
 class Game {
   private rc!: ReturnType<typeof createRenderer>;
@@ -36,12 +56,23 @@ class Game {
   private fpsFrames = 0;
   private fpsTime = 0;
   private fps = 60;
-  private useFlagship = false;
   private weather = new WeatherSystem(20261230n);
   private weatherFx!: WeatherFx;
   private water!: WaterRenderer;
   private props!: PropsWorld;
   private audio = new AudioSystem();
+
+  // career + persistence
+  private profile: Profile = freshProfile();
+  private saves: SaveManager | null = null;
+  private ui!: UI;
+  private screen: UIScreen = 'none';
+  private kmSinceLastWear = 0;
+
+  // racing
+  private race: RaceSession | null = null;
+  private raceEvent: EventDef | null = null;
+  private aiViews: Array<{ view: VehicleView; racer: RacerState }> = [];
 
   async start(canvas: HTMLCanvasElement): Promise<void> {
     el('loading').style.display = 'flex';
@@ -49,7 +80,6 @@ class Game {
     this.rc = createRenderer(canvas);
     this.worldModel = buildWorldModel();
     this.world = new PhysicsWorld(RAPIER);
-    // global catch-all plane far below terrain (safety net for falls)
     this.world.addFlatGround(6000, -80, 0.8);
     this.terrain = new TerrainStreamer(this.worldModel, this.rc.scene, this.world.world, RAPIER);
     new RoadRenderer(this.worldModel, this.rc.scene).buildAll();
@@ -58,46 +88,122 @@ class Game {
     this.weatherFx = new WeatherFx(this.rc.scene, this.rc.scene.fog as THREE.Fog);
     this.water = new WaterRenderer(this.rc.scene, 0, 612);
 
-    // spawn on the city boulevard, facing east along the road
-    const road = this.worldModel.roads.get('city_main')!;
-    const s0 = road.spline.length / 2;
-    const p = road.spline.pointAt(s0);
-    const heading = road.spline.headingAt(s0);
-    const elev = road.elev[road.spline.nearestS(new THREE.Vector2(p.x, p.y)).s / road.spline.length * (road.spline.sampleCount - 1) | 0];
+    // --- profile: load or create
+    this.saves = await SaveManager.create();
+    const loaded = await this.saves.load();
+    this.profile = loaded?.profile ?? freshProfile();
+    this.worldTimeH = this.profile.worldTimeH;
 
-    this.spawnVehicle(false, { x: p.x, y: elev + 1.2, z: p.y, heading });
+    this.setupUI();
+    this.spawnFromProfile();
 
     setSunAngle(this.rc, this.worldTimeH, this.rc.scene);
     this.input.attach();
-    window.addEventListener('keydown', () => this.audio.ensure(), { once: true });
-    window.addEventListener('pointerdown', () => this.audio.ensure(), { once: true });
     this.input.onAction = (a) => {
+      if (this.screen !== 'none') return;
       if (a === 'camera') this.camRig.mode = this.camRig.mode === 'chase' ? 'hood' : 'chase';
       if (a === 'reset') this.resetCar();
+      if (a === 'pause') this.openMenu();
     };
+
+    window.addEventListener('keydown', () => this.audio.ensure(), { once: true });
+    window.addEventListener('beforeunload', () => void this.persist());
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') void this.persist();
+    });
 
     el('loading').style.display = 'none';
     el('hud').style.display = 'block';
     requestAnimationFrame(this.loop);
   }
 
-  /** Swap the active vehicle (temporary until garage UI exists). */
-  spawnVehicle(flagship: boolean, at?: { x: number; y: number; z: number; heading?: number }): void {
-    this.useFlagship = flagship;
-    const spec: VehicleSpec = flagship ? FLAGSHIP_ROTARY : STARTER_HATCH;
+  // ------------------------------------------------------------------ UI
+
+  private setupUI(): void {
+    this.ui = new UI({
+      onResume: () => this.resume(),
+      onBuyVehicle: (id) => {
+        if (buyVehicle(this.profile, id)) {
+          this.spawnFromProfile();
+          this.renderScreen();
+        }
+      },
+      onSellVehicle: (i) => {
+        if (sellVehicle(this.profile, i)) {
+          this.spawnFromProfile();
+          this.renderScreen();
+        }
+      },
+      onRepairVehicle: (i) => {
+        if (repairVehicle(this.profile, i)) this.renderScreen();
+      },
+      onUpgrade: (vi, key) => {
+        if (buyUpgrade(this.profile, vi, key as never)) {
+          this.spawnFromProfile();
+          this.renderScreen();
+        }
+      },
+      onSelectVehicle: (i) => {
+        this.profile.activeVehicle = i;
+        this.spawnFromProfile();
+        this.renderScreen();
+      },
+      onStartEvent: (e) => this.startEvent(e),
+      onBuyLicense: (id) => {
+        grantLicense(this.profile, id);
+        this.renderScreen();
+      },
+      onToggleAudio: () => {
+        this.audio.ensure();
+        this.audio.enabled = !this.audio.enabled;
+        this.renderScreen();
+      },
+      onQuitToMenu: () => void this.persist().then(() => this.resume()),
+    });
+  }
+
+  private openMenu(): void {
+    this.screen = 'menu';
+    this.profile.pos = { x: this.car.position.x, z: this.car.position.z };
+    this.ui.renderMenu(this.profile, true);
+  }
+
+  private resume(): void {
+    this.screen = 'none';
+    this.ui.show('none');
+    this.ui.hideRaceHud();
+    this.lastPerf = performance.now();
+  }
+
+  private renderScreen(): void {
+    if (this.screen === 'menu') this.ui.renderMenu(this.profile, true);
+    else if (this.screen === 'garage') this.ui.renderGarage(this.profile);
+    else if (this.screen === 'events') this.ui.renderEvents(this.profile);
+    else if (this.screen === 'licenses') this.ui.renderLicenses(this.profile);
+    else if (this.screen === 'map') this.ui.renderMap(this.profile);
+    else if (this.screen === 'journal') this.ui.renderJournal(this.profile);
+  }
+
+  // ------------------------------------------------------------------ vehicles
+
+  /** Spawn the active profile vehicle with upgrades applied. */
+  private spawnFromProfile(at?: { x: number; y: number; z: number; heading?: number }): void {
+    const owned = this.profile.vehicles[this.profile.activeVehicle];
+    const base = CATALOG.get(owned.id);
+    if (!base) return;
+    const spec = applyUpgrades(base, owned.upgrades);
     if (this.view) {
       this.rc.scene.remove(this.view.root);
       this.view.dispose();
     }
     if (this.car) this.world.world.removeRigidBody(this.car.body);
-    const pos = at ?? { x: 0, y: 20, z: 0 };
+    const pos = at ?? { x: this.profile.pos.x, y: this.profile.pos.z ? 30 : 20, z: this.profile.pos.z };
     this.car = new VehicleEntity(this.world, spec, { x: pos.x, y: pos.y, z: pos.z });
-    if (at?.heading) {
-      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), at.heading - Math.PI / 2);
-      // physics forward is +X; rotate so forward matches road heading (x=east: heading 0 = +x)
+    if (at?.heading !== undefined) {
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), at.heading);
       this.car.body.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
     }
-    this.view = createVehicleView(spec, flagship ? 0xc9302c : 0x3a7bd5);
+    this.view = createVehicleView(spec, owned.paint);
     this.rc.scene.add(this.view.root);
     this.camRig.reset(this.car, this.rc.camera);
     el('vehicle-name').textContent = spec.name;
@@ -105,11 +211,112 @@ class Game {
   }
 
   private resetCar(): void {
-    // snap up to terrain height + upright at current position
     const p = this.car.position;
     const h = this.worldModel.terrainHeight(p.x, p.z);
     this.car.reset({ x: p.x, y: Math.max(p.y, h) + 1.0, z: p.z });
   }
+
+  // ------------------------------------------------------------------ racing
+
+  private startEvent(event: EventDef): void {
+    const road = this.worldModel.roads.get(event.routeId);
+    if (!road) return;
+    this.raceEvent = event;
+    const s0 = road.spline.length * 0.02;
+    const p = road.spline.pointAt(s0);
+    const heading = road.spline.headingAt(s0);
+    const spacing = road.spline.length / Math.max(1, road.spline.sampleCount - 1);
+    const elev = road.elev[Math.min(road.elev.length - 1, Math.round(s0 / spacing))];
+    this.race = new RaceSession({ event, route: road.spline, routeElev: road.elev });
+    this.spawnFromProfile({ x: p.x, y: elev + 1.1, z: p.y, heading: heading + Math.PI / 2 });
+    this.resume();
+    this.clearAiViews();
+    const spec = rivalSpec(event.rewardTier);
+    for (const r of this.race.racers) {
+      if (!r.ai) continue;
+      const view = createVehicleView(spec, AI_PAINTS[parseInt(r.id.slice(3), 10) % AI_PAINTS.length]);
+      this.rc.scene.add(view.root);
+      this.aiViews.push({ view, racer: r });
+    }
+    this.ui.showRaceHud();
+  }
+
+  private clearAiViews(): void {
+    for (const a of this.aiViews) {
+      this.rc.scene.remove(a.view.root);
+      a.view.dispose();
+    }
+    this.aiViews = [];
+  }
+
+  private finishRace(): void {
+    const race = this.race!;
+    const event = this.raceEvent!;
+    const position = race.playerFinishPosition();
+    const payout = eventPayout(event, position);
+    const prevRecord = this.profile.records[event.id];
+    const timeMs = race.player.finishTimeMs;
+    const newRecord = !prevRecord || timeMs < prevRecord.bestTimeMs;
+    this.profile.credits += payout.credits;
+    addXp(this.profile, 'ground', payout.xp);
+    addReputation(this.profile, 'racer', Math.round(payout.xp * 0.6));
+    this.profile.records[event.id] = {
+      bestTimeMs: newRecord ? timeMs : prevRecord!.bestTimeMs,
+      bestPos: Math.min(position, prevRecord?.bestPos ?? 99),
+    };
+    applyWear(this.profile.vehicles[this.profile.activeVehicle], 8 + event.rewardTier * 4, event.type === 'rally' ? 2.2 : 1.2);
+    void this.persist();
+    this.clearAiViews();
+    this.ui.hideRaceHud();
+    this.race = null;
+    this.raceEvent = null;
+    this.ui.renderResults({
+      eventName: event.name, position, total: race.racers.length, timeMs,
+      credits: payout.credits, xp: payout.xp, rep: Math.round(payout.xp * 0.6), newRecord,
+    });
+    this.screen = 'results';
+  }
+
+  // ------------------------------------------------------------------ discoveries
+
+  private checkDiscoveries(): void {
+    const p = this.car.position;
+    for (const d of DISCOVERIES) {
+      if (this.profile.discoveries.includes(d.id)) continue;
+      if (Math.hypot(p.x - d.pos.x, p.z - d.pos.y) < d.radius) {
+        this.profile.discoveries.push(d.id);
+        this.profile.credits += d.rewardCredits;
+        addXp(this.profile, 'expedition', d.rewardXp);
+        addReputation(this.profile, 'explorer', Math.round(d.rewardXp * 0.5));
+        this.flashToast(`Discovery: ${d.name} · +₡${d.rewardCredits}`);
+      }
+    }
+  }
+
+  private toastUntil = 0;
+  private flashToast(msg: string): void {
+    let t = document.getElementById('toast');
+    if (!t) {
+      t = document.createElement('div');
+      t.id = 'toast';
+      t.style.cssText = 'position:fixed;top:88px;left:50%;transform:translateX(-50%);z-index:18;background:rgba(12,15,20,0.9);border:1px solid rgba(224,161,58,0.5);color:#e0a13a;padding:10px 20px;border-radius:6px;font-size:13px;letter-spacing:0.08em;transition:opacity 0.5s';
+      document.body.appendChild(t);
+    }
+    t.textContent = msg;
+    t.style.opacity = '1';
+    this.toastUntil = performance.now() + 4200;
+  }
+
+  // ------------------------------------------------------------------ persistence
+
+  private async persist(): Promise<void> {
+    if (!this.saves) return;
+    this.profile.pos = { x: this.car.position.x, z: this.car.position.z };
+    this.profile.worldTimeH = this.worldTimeH;
+    await this.saves.save(this.profile);
+  }
+
+  // ------------------------------------------------------------------ loop
 
   private simInput(): VehicleInput {
     return {
@@ -127,64 +334,92 @@ class Game {
     this.lastPerf = now;
     frameDt = Math.min(frameDt, 0.1);
 
-    // fixed-timestep simulation with accumulator
-    this.accumulator += frameDt;
-    let steps = 0;
-    const input = this.simInput();
-    while (this.accumulator >= DT && steps < MAX_SUBSTEPS) {
-      // surface under the car feeds grip (roads, biome, snow, wetness, temp)
-      const cp = this.car.position;
-      const h = this.worldModel.terrainHeight(cp.x, cp.z);
-      const st = makeSurfaceState(this.worldModel.surfaceAt(cp.x, cp.z, h));
-      st.wetness = this.weather.wetness;
-      st.temperatureC = this.weather.params.temperatureC;
-      this.car.setSurfaceState(st);
-      this.car.step(DT, input);
-      this.world.step();
-      this.accumulator -= DT;
-      steps++;
+    const paused = this.screen !== 'none';
+
+    if (!paused) {
+      this.accumulator += frameDt;
+      let steps = 0;
+      const input = this.simInput();
+      while (this.accumulator >= DT && steps < MAX_SUBSTEPS) {
+        const cp = this.car.position;
+        const h = this.worldModel.terrainHeight(cp.x, cp.z);
+        const st = makeSurfaceState(this.worldModel.surfaceAt(cp.x, cp.z, h));
+        st.wetness = this.weather.wetness;
+        st.temperatureC = this.weather.params.temperatureC;
+        this.car.setSurfaceState(st);
+        this.car.step(DT, input);
+        this.world.step();
+        this.accumulator -= DT;
+        steps++;
+      }
+      if (steps === MAX_SUBSTEPS && this.accumulator > DT) this.accumulator = 0;
+
+      // race session
+      if (this.race) {
+        this.race.stepAI(frameDt);
+        const cp = this.car.position;
+        this.race.updatePlayer(cp.x, cp.z, frameDt * 1000);
+        for (const a of this.aiViews) {
+          const t = this.race.aiTransform(a.racer);
+          if (t) {
+            const ay = this.worldModel.terrainHeight(t.x, t.z);
+            a.view.updateKinematic(t.x, ay + 0.05, t.z, t.heading + Math.PI / 2);
+          }
+        }
+        this.ui.updateRaceHud({
+          phase: this.race.phase, countdown: this.race.countdown,
+          pos: this.race.playerPosition(), total: this.race.racers.length,
+          lap: Math.min(this.race.player.lap, this.race.totalLaps), laps: this.race.totalLaps,
+          timeMs: this.race.elapsedMs,
+        });
+        if (this.race.phase === 'finished') this.finishRace();
+      }
+
+      // wear + odometer
+      this.kmSinceLastWear += this.car.telemetry.speedKmh * frameDt / 3600;
+      if (this.kmSinceLastWear > 1) {
+        const vehicle = this.profile.vehicles[this.profile.activeVehicle];
+        const harsh = this.worldModel.surfaceAt(this.car.position.x, this.car.position.z, this.worldModel.terrainHeight(this.car.position.x, this.car.position.z)) === SurfaceType.DryAsphalt ? 0.8 : 1.6;
+        applyWear(vehicle, this.kmSinceLastWear, harsh);
+        this.kmSinceLastWear = 0;
+      }
+
+      this.checkDiscoveries();
+      this.profile.playtimeS += frameDt;
+      void this.saves?.maybeAutosave(this.profile, this.profile.playtimeS);
     }
-    if (steps === MAX_SUBSTEPS && this.accumulator > DT) this.accumulator = 0;
 
-    // world streaming around the car
-    const cp = this.car.position;
-    this.terrain.update(cp.x, cp.z);
+    // world streaming (always)
+    const cp2 = this.car.position;
+    this.terrain.update(cp2.x, cp2.z, paused ? 2 : 6);
 
-    // world clock (30-min day cycle) + weather simulation
-    this.worldTimeH = (this.worldTimeH + frameDt * (24 / 1800)) % 24;
+    // day/night + weather visuals
+    if (!paused) this.worldTimeH = (this.worldTimeH + frameDt * (24 / 1800)) % 24;
     setSunAngle(this.rc, this.worldTimeH, this.rc.scene);
-    const carP = this.car.position;
-    const biome = this.worldModel.biomeClassAt(carP.x, carP.z);
-    const carAlt = this.worldModel.terrainHeight(carP.x, carP.z);
-    const wSample = this.weather.step(frameDt, biome, carAlt, this.worldTimeH);
+    const biome = this.worldModel.biomeClassAt(cp2.x, cp2.z);
+    const carAlt = this.worldModel.terrainHeight(cp2.x, cp2.z);
+    const wSample = this.weather.step(paused ? 0 : frameDt, biome, carAlt, this.worldTimeH);
     const hh = Math.floor(this.worldTimeH), mm = Math.floor((this.worldTimeH % 1) * 60);
-    el('clock').textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ${wSample.temperatureC.toFixed(0)}°C`;
+    el('clock').textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ${wSample.temperatureC.toFixed(0)}°C · ${wSample.precipRate > 0.3 ? (wSample.temperatureC <= 1 ? 'SNOW' : 'RAIN') : 'CLEAR'}`;
 
-    // day/night factor for headlights + windows
     const dayF = Math.max(0, Math.min(1, Math.sin((this.worldTimeH - 6) / 24 * Math.PI * 2) * 1.25));
-    const nightF = 1 - dayF;
-    this.props.setNight(nightF);
+    this.props.setNight(1 - dayF);
     const sunDir = (this.rc.skyUniforms.sunPosition.value as THREE.Vector3).clone();
-    this.water.update(frameDt, carP.x, carP.z, sunDir, (this.rc.scene.fog as THREE.Fog).color);
+    this.water.update(frameDt, cp2.x, cp2.z, sunDir, (this.rc.scene.fog as THREE.Fog).color);
     const fwd = this.car.forwardVec();
-    const carPosV = new THREE.Vector3(carP.x, carP.y, carP.z);
-    const fwdV = new THREE.Vector3(fwd.x, fwd.y, fwd.z);
-    this.weatherFx.update(frameDt, this.rc.camera, wSample, { pos: carPosV, fwd: fwdV }, nightF);
+    this.weatherFx.update(frameDt, this.rc.camera, wSample,
+      { pos: new THREE.Vector3(cp2.x, cp2.y, cp2.z), fwd: new THREE.Vector3(fwd.x, fwd.y, fwd.z) }, 1 - dayF);
 
     // render
     this.view.update(this.car);
     this.camRig.update(frameDt, this.rc.camera, this.car);
     this.rc.renderer.render(this.rc.scene, this.rc.camera);
 
-    // audio follows the simulation (rpm/load/turbo, tire slip, wind)
-    const t = this.car.telemetry;
-    this.audio.updateGame(frameDt, {
-      engine: { rpm: t.rpm, load: t.engineLoad, boost: t.boost, vol: 1 },
-      tires: { slip: Math.max(t.slipRatio, t.slipAngle / 30), bumpiness: 0.3, speedKmh: t.speedKmh, vol: 1 },
-      wind: { speedMs: t.speedKmh / 3.6 + this.weather.params.windSpeed, weatherWindMs: this.weather.params.windSpeed },
-    });
+    // toast fade
+    const toast = document.getElementById('toast');
+    if (toast && performance.now() > this.toastUntil) toast.style.opacity = '0';
 
-    this.updateHud(frameDt, cp);
+    this.updateHud(frameDt, cp2);
   };
 
   private updateHud(frameDt: number, pos: { x: number; y: number; z: number }): void {
@@ -202,16 +437,10 @@ class Game {
     el('boost').textContent = t.boost > 0.05 ? `+${t.boost.toFixed(2)} bar boost` : '—';
     const region = this.worldModel.regionAt(pos.x, pos.z);
     el('surface').textContent = region ? region.name : 'Vantara';
-    el('fps').textContent = `${Math.round(this.fps)} fps · ${this.useFlagship ? 'Kagayaki RS-9' : 'Tern C40'} · ${Math.round(pos.y)}m`;
+    el('fps').textContent = `${Math.round(this.fps)} fps · ₡${this.profile.credits.toLocaleString()} · ESC menu`;
   }
 }
 
 const game = new Game();
-// debug handle (dev tooling + headless testing)
 (window as unknown as Record<string, unknown>).__game = game;
 game.start(document.querySelector<HTMLCanvasElement>('#app')!);
-
-// temporary debug hotkey (until garage UI exists)
-window.addEventListener('keydown', (e) => {
-  if (e.code === 'KeyK') game.spawnVehicle(!(game as unknown as { useFlagship: boolean }).useFlagship);
-});
