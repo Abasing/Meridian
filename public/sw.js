@@ -1,11 +1,13 @@
 // MERIDIAN - public/sw.js
 // Offline-first service worker. No network dependency after first load:
-// - navigation requests: cache-first ('/' shell), network fallback + cache update
+// - navigation requests: NETWORK-FIRST (fresh HTML when available offline
+//   later; falls back to cache when the network is genuinely gone) — this keeps
+//   new deployments from being shadowed by a cached shell
 // - hashed build assets & images: cache-first (immutable content)
 // - everything else GET: stale-while-revalidate
 // The game itself never calls the network at runtime (IndexedDB saves).
 
-const CACHE = 'meridian-v1';
+const CACHE = 'meridian-v2';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(
@@ -30,18 +32,35 @@ self.addEventListener('fetch', (e) => {
   const isNav = req.mode === 'navigate';
   const isAsset = /\.(?:js|mjs|css|woff2?|png|jpg|jpeg|svg|webp|ktx2|glb|gltf|wasm|json|webmanifest)$/.test(url.pathname);
 
-  if (isNav || isAsset) {
-    // cache-first
+  if (isNav) {
+    // network-first: prefer fresh HTML, fall back to the cached shell offline
     e.respondWith(
-      caches.match(req, { ignoreSearch: isNav }).then((hit) => {
+      fetch(req).then((res) => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(req, copy));
+          // keep the './' shell entry fresh too
+          caches.open(CACHE).then((c) => c.put('./', res.clone()));
+          return res;
+        }
+        return caches.match(req, { ignoreSearch: true }).then((h) => h || Response.error());
+      }).catch(() => caches.match(req, { ignoreSearch: true }).then((h) => h || caches.match('./index.html')).then((h) => h || Response.error())),
+    );
+    return;
+  }
+
+  if (isAsset) {
+    // cache-first: hashed, immutable content
+    e.respondWith(
+      caches.match(req).then((hit) => {
         if (hit) return hit;
         return fetch(req).then((res) => {
-          if (res && (res.ok || res.type === 'opaque')) {
+          if (res && res.ok) {
             const copy = res.clone();
             caches.open(CACHE).then((c) => c.put(req, copy));
           }
           return res;
-        }).catch(() => isNav ? caches.match('./index.html') : Response.error());
+        });
       }),
     );
     return;
