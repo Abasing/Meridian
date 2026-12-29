@@ -352,7 +352,7 @@ function buildLodVariant(spec: VehicleSpec, paint: number, level: 0 | 1 | 2): TH
   const g = new THREE.Group();
   const mats = paintMaterials(paint);
   const tess: [LoftLevel, LoftLevel] = level === 0
-    ? [{ sections: 340, ring: 120 }, { sections: 130, ring: 56 }]
+    ? [{ sections: 460, ring: 160 }, { sections: 160, ring: 80 }]
     : level === 1
       ? [{ sections: 110, ring: 44 }, { sections: 52, ring: 24 }]
       : [{ sections: 40, ring: 18 }, { sections: 22, ring: 12 }];

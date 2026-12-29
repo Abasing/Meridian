@@ -1,0 +1,200 @@
+// MERIDIAN - tests/traffic.test.ts
+// Ambient traffic fleet: determinism, spawn band, following/overlap invariants,
+// fleet cap, movement, parked-car generation and despawn behavior.
+
+import { describe, it, expect } from 'vitest';
+import { buildWorldModel, type WorldModel } from '../src/sim/worldgen';
+import {
+  TrafficSystem,
+  parkedCars,
+  TRAFFIC_FLEET_CAP,
+  TRAFFIC_DESPAWN_M,
+  TRAFFIC_MIN_GAP_M,
+  TRAFFIC_KINDS,
+} from '../src/sim/traffic';
+
+// One shared world model — TrafficSystem only reads it, so every test can
+// reuse the same instance built exactly like main.ts does.
+let sharedWorld: WorldModel | null = null;
+function world(): WorldModel {
+  if (!sharedWorld) sharedWorld = buildWorldModel();
+  return sharedWorld;
+}
+
+describe('TrafficSystem', () => {
+  it('two systems stepped identically produce identical fleets', () => {
+    const a = new TrafficSystem(world());
+    const b = new TrafficSystem(world());
+    for (let i = 0; i < 120; i++) {
+      a.update(120 + i * 0.1, -40, 1 / 60, 0);
+      b.update(120 + i * 0.1, -40, 1 / 60, 0);
+    }
+    const va = a.vehicles;
+    const vb = b.vehicles;
+    expect(va.length).toBe(vb.length);
+    expect(va.length).toBeGreaterThan(0);
+    for (let i = 0; i < va.length; i++) {
+      expect(va[i].roadId).toBe(vb[i].roadId);
+      expect(va[i].s).toBe(vb[i].s);
+      expect(va[i].dir).toBe(vb[i].dir);
+      expect(va[i].laneOffset).toBe(vb[i].laneOffset);
+      expect(va[i].speedKmh).toBe(vb[i].speedKmh);
+      expect(va[i].kind).toBe(vb[i].kind);
+      expect(va[i].colorIdx).toBe(vb[i].colorIdx);
+      expect(va[i].x).toBe(vb[i].x);
+      expect(va[i].z).toBe(vb[i].z);
+      expect(va[i].headingRad).toBe(vb[i].headingRad);
+    }
+    const aa = a.active();
+    const ab = b.active();
+    expect(aa.length).toBe(ab.length);
+    for (let i = 0; i < aa.length; i++) {
+      expect(aa[i].x).toBe(ab[i].x);
+      expect(aa[i].z).toBe(ab[i].z);
+    }
+  });
+
+  it('keeps every active vehicle inside the spawn/despawn band around the player', () => {
+    const t = new TrafficSystem(world());
+    for (let i = 0; i < 60; i++) t.update(0, 0, 0.25, 0);
+    const agents = t.active();
+    expect(agents.length).toBeGreaterThan(0);
+    for (const a of agents) {
+      const d = Math.hypot(a.x, a.z);
+      expect(d).toBeLessThanOrEqual(1000);
+    }
+  });
+
+  it('never overlaps vehicles sharing road, lane and direction', () => {
+    const t = new TrafficSystem(world());
+    for (let i = 0; i < 90; i++) t.update(0, 0, 0.25, 0);
+    const vs = t.vehicles;
+    expect(vs.length).toBeGreaterThan(0);
+    const w = world();
+    for (let i = 0; i < vs.length; i++) {
+      for (let j = i + 1; j < vs.length; j++) {
+        const a = vs[i], b = vs[j];
+        if (a.roadId !== b.roadId) continue;
+        if (a.dir !== b.dir) continue;
+        if (Math.sign(a.laneOffset) !== Math.sign(b.laneOffset)) continue;
+        const road = w.roads.get(a.roadId)!;
+        let gap = Math.abs(a.s - b.s);
+        if (road.def.closed) gap = Math.min(gap, road.spline.length - gap);
+        expect(gap).toBeGreaterThanOrEqual(TRAFFIC_MIN_GAP_M - 1e-6);
+      }
+    }
+  });
+
+  it('respects the fleet cap and fills it near the city', () => {
+    const t = new TrafficSystem(world());
+    for (let i = 0; i < 80; i++) t.update(0, 0, 0.25, 0);
+    expect(t.count).toBe(t.vehicles.length);
+    expect(t.vehicles.length).toBeLessThanOrEqual(TRAFFIC_FLEET_CAP);
+    expect(t.vehicles.length).toBe(TRAFFIC_FLEET_CAP); // city center has plenty of road
+  });
+
+  it('vehicles actually move: total travel grows once dt > 0', () => {
+    const t = new TrafficSystem(world());
+    for (let i = 0; i < 8; i++) t.update(0, 0, 0.25, 0);
+    expect(t.vehicles.length).toBeGreaterThan(0);
+    const snap = t.vehicles.map((v) => ({ v, s: v.s }));
+    const progressBefore = t.vehicles.reduce((sum, v) => sum + v.dir * v.s, 0);
+    for (let i = 0; i < 8; i++) t.update(0, 0, 0.25, 0);
+    let moved = 0;
+    for (const { v, s } of snap) moved += Math.abs(v.s - s);
+    const progressAfter = t.vehicles.reduce((sum, v) => sum + v.dir * v.s, 0);
+    expect(moved).toBeGreaterThan(60);
+    expect(progressAfter).toBeGreaterThan(progressBefore);
+    for (const v of t.vehicles) {
+      const spec = TRAFFIC_KINDS[v.kind];
+      expect(v.baseSpeedKmh).toBeGreaterThanOrEqual(spec.speedMinKmh);
+      expect(v.baseSpeedKmh).toBeLessThanOrEqual(spec.speedMaxKmh);
+    }
+  });
+
+  it('speeds stay within per-kind ranges', () => {
+    const t = new TrafficSystem(world());
+    for (let i = 0; i < 50; i++) t.update(200, -100, 0.25, 0);
+    expect(t.vehicles.length).toBeGreaterThan(0);
+    for (const v of t.vehicles) {
+      const spec = TRAFFIC_KINDS[v.kind];
+      expect(v.baseSpeedKmh).toBeGreaterThanOrEqual(spec.speedMinKmh);
+      expect(v.baseSpeedKmh).toBeLessThanOrEqual(spec.speedMaxKmh);
+      expect(['car', 'van', 'truck']).toContain(v.kind);
+      expect(v.colorIdx).toBeGreaterThanOrEqual(0);
+      expect(v.colorIdx).toBeLessThan(8);
+      // right-hand traffic: direction and lane side agree
+      if (v.dir === 1) expect(v.laneOffset).toBeGreaterThan(0);
+      else expect(v.laneOffset).toBeLessThan(0);
+    }
+  });
+});
+
+describe('parkedCars', () => {
+  it('is deterministic across calls and every car sits on a road edge', () => {
+    const w = world();
+    const p1 = parkedCars(w);
+    const p2 = parkedCars(w);
+    expect(p1.length).toBeGreaterThan(0);
+    expect(p2).toEqual(p1);
+
+    // far right edge of a two-way city road: perpendicular distance to the
+    // nearest road centerline must be inside that road's half width
+    for (const c of p1) {
+      const near = w.nearestRoad(c.x, c.z);
+      expect(near).not.toBeNull();
+      expect(near!.dist).toBeLessThanOrEqual(near!.road.def.width * 0.5 + 0.01);
+      expect(['car', 'van', 'truck']).toContain(c.kind);
+    }
+  });
+
+  it('only parks on city-region streets', () => {
+    const w = world();
+    const parked = parkedCars(w);
+    expect(parked.length).toBeGreaterThan(0);
+    // every placement must be inside the Meridian City region radius
+    for (const c of parked) {
+      const d = Math.hypot(c.x, c.z);
+      expect(d).toBeLessThan(1400);
+    }
+  });
+});
+
+describe('fleet turnover', () => {
+  it('empties the fleet when the player teleports far from any road', () => {
+    const t = new TrafficSystem(world());
+    for (let i = 0; i < 30; i++) t.update(0, 0, 0.25, 0);
+    expect(t.vehicles.length).toBeGreaterThan(0);
+    // (3200, -2200) is open dune country: > 2 km from every road
+    for (let i = 0; i < 6; i++) t.update(3200, -2200, 0.25, 0);
+    expect(t.vehicles.length).toBe(0);
+    expect(t.active().length).toBe(0);
+  });
+
+  it('despawns nothing while the player stays put', () => {
+    const t = new TrafficSystem(world());
+    for (let i = 0; i < 60; i++) t.update(0, 0, 0.25, 0);
+    const count = t.vehicles.length;
+    for (let i = 0; i < 20; i++) t.update(0, 0, 0.25, 0);
+    expect(t.vehicles.length).toBeGreaterThanOrEqual(count - 2); // stable population
+    expect(t.vehicles.length).toBeLessThanOrEqual(TRAFFIC_FLEET_CAP);
+  });
+
+  it('rebuilds the fleet around the player after a long relocation', () => {
+    const t = new TrafficSystem(world());
+    for (let i = 0; i < 30; i++) t.update(0, 0, 0.25, 0);
+    const oldFleet = t.vehicles.map((v) => ({ x: v.x, z: v.z }));
+    expect(oldFleet.length).toBeGreaterThan(0);
+    // drive east to the Oskaran Highway approach
+    for (let i = 0; i < 10; i++) t.update(3000, 0, 0.25, 0);
+    expect(t.vehicles.length).toBeGreaterThan(0);
+    for (const v of t.vehicles) {
+      const dNew = Math.hypot(v.x - 3000, v.z - 0);
+      expect(dNew).toBeLessThanOrEqual(TRAFFIC_DESPAWN_M + 10);
+      for (const o of oldFleet) {
+        const dOld = Math.hypot(v.x - o.x, v.z - o.z);
+        expect(dOld).toBeGreaterThan(1); // no vehicle froze in place
+      }
+    }
+  });
+});

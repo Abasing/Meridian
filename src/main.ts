@@ -32,6 +32,9 @@ import { startContract, tickContract, contractPayout, contractObjective, type Co
 import { buildGateCourse, tickGateCourse, gateScore, makeLandingChallenge, scoreLanding, type GateCourse, type LandingChallenge } from './sim/flight';
 import { SaveManager } from './sim/save';
 import { CloudLayer } from './render/clouds';
+import { TrafficSystem, parkedCars } from './sim/traffic';
+import { TrafficRenderer } from './render/trafficMeshes';
+import { DriftSession, grade } from './sim/drift';
 import { BenchmarkHud, type PerfProbe } from './game/benchmark';
 import {
   applyQuality, loadQuality, loadQualityFrom, saveQuality,
@@ -104,6 +107,14 @@ class Game {
   private physicsMs = 0;
   private trafficCount = 0;
 
+  // ambient world life + drift scoring
+  private traffic!: TrafficSystem;
+  private trafficView!: TrafficRenderer;
+  private parked: Array<{ x: number; z: number; headingRad: number; kind: string; colorIdx: number }> = [];
+  private drift = new DriftSession();
+  private driftHud: HTMLDivElement | null = null;
+  private lastDriftBank = 0;
+
   // career + persistence
   private profile: Profile = freshProfile();
   private saves: SaveManager | null = null;
@@ -149,6 +160,10 @@ class Game {
     new RoadRenderer(this.worldModel, this.rc.scene).buildAll();
     this.props = new PropsWorld(this.worldModel, this.rc.scene);
     this.props.build();
+    // ambient traffic (kinematic scenery around the player) + parked cars
+    this.traffic = new TrafficSystem(this.worldModel);
+    this.trafficView = new TrafficRenderer(this.rc.scene);
+    for (const p of parkedCars(this.worldModel)) this.parked.push(p);
     this.weatherFx = new WeatherFx(this.rc.scene, this.rc.scene.fog as THREE.Fog);
     this.water = new WaterRenderer(this.rc.scene, 0, 612);
     // persistent snow over the Cinderpeak region (physics grip + visual tracks)
@@ -794,6 +809,25 @@ class Game {
       this.checkDiscoveries();
       this.profile.playtimeS += frameDt;
       void this.saves?.maybeAutosave(this.profile, this.profile.playtimeS);
+
+      // ambient traffic advance + free-roam drift scoring
+      this.traffic.update(this.car.position.x, this.car.position.z, frameDt, this.car.telemetry.speedKmh);
+      const driftGrip = this.snowField.sample(this.car.position.x, this.car.position.z).depth > 0.01 ? 0.55
+        : (1 - this.weather.wetness * 0.35);
+      const bankedBefore = this.drift.total;
+      this.drift.step(frameDt, {
+        speedKmh: this.car.telemetry.speedKmh,
+        slipAngleDeg: this.car.telemetry.slipAngle,
+        surfaceGrip: driftGrip,
+      });
+      if (this.drift.total > bankedBefore && this.drift.total > this.lastDriftBank) {
+        this.lastDriftBank = this.drift.total;
+        const rec = this.profile.records['drift_freeroam'];
+        if (!rec || this.lastDriftBank > rec.bestTimeMs) {
+          this.profile.records['drift_freeroam'] = { bestTimeMs: Math.round(this.lastDriftBank), bestPos: 0 };
+          this.flashToast(`Drift banked ${Math.round(this.lastDriftBank - bankedBefore)} — new record ${grade(this.lastDriftBank)} (${Math.round(this.lastDriftBank)})`);
+        }
+      }
     }
 
     // world streaming (always)
@@ -835,6 +869,13 @@ class Game {
           windMs: wSample.windSpeed, windDirRad: wSample.windDirRad,
         }, nightF);
       this.rc.sun.intensity *= CloudLayer.cloudShadowFactor(wSample.cloudiness);
+    }
+
+    // ambient traffic + parked cars follow terrain (visual sync, runs always)
+    {
+      const agents = this.traffic.active();
+      this.trafficCount = agents.length;
+      this.trafficView.update(agents, (x, z) => this.worldModel.terrainHeight(x, z), this.parked);
     }
 
     // render
@@ -964,6 +1005,21 @@ class Game {
     const region = this.worldModel.regionAt(pos.x, pos.z);
     el('surface').textContent = region ? region.name : 'Vantara';
     el('fps').textContent = `${Math.round(this.fps)} fps · ₡${this.profile.credits.toLocaleString()} · ESC menu`;
+
+    // drift HUD (drive mode only, shows while a chain is alive or banking)
+    if (!this.driftHud) {
+      this.driftHud = document.createElement('div');
+      this.driftHud.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);top:64px;z-index:14;pointer-events:none;font-size:20px;font-weight:300;color:#e0a13a;text-shadow:0 1px 4px rgba(0,0,0,0.6);letter-spacing:0.06em';
+      document.body.appendChild(this.driftHud);
+    }
+    if (this.mode === 'drive' && (this.drift.active || this.drift.pending > 0)) {
+      this.driftHud.textContent = `DRIFT ${Math.round(this.drift.pending)}  ×${this.drift.multiplier.toFixed(1)}`;
+      this.driftHud.style.display = 'block';
+    } else if (this.mode === 'drive' && this.drift.total > 0 && this.drift.driftTimeS > 0 && performance.now() - this.toastUntil < 0) {
+      this.driftHud.style.display = 'none';
+    } else {
+      this.driftHud.style.display = 'none';
+    }
   }
 }
 

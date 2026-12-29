@@ -15,7 +15,7 @@
 import * as THREE from 'three';
 
 const VERT = /* glsl */ `
-  varying vec3 vWorldPos;
+  out vec3 vWorldPos;
   void main() {
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorldPos = wp.xyz;
@@ -25,7 +25,8 @@ const VERT = /* glsl */ `
 
 const FRAG = /* glsl */ `
   precision highp float;
-  varying vec3 vWorldPos;
+  in vec3 vWorldPos;
+  out vec4 fragColor;
 
   uniform sampler3D uNoise;       // RGBA: 4 octaves of base noise
   uniform vec3 uCamPos;
@@ -114,7 +115,7 @@ const FRAG = /* glsl */ `
       // below the layer looking down/level: only sample a thin skirt so
       // the ground view keeps overcast darkening without full march cost
       float skirt = max(0.0, (uCoverage - 0.55) * 0.22);
-      gl_FragColor = vec4(mix(uAmbient * 0.9, uFogColor, 0.35) * skirt * (1.0 - uNight * 0.85), skirt * 0.85);
+      fragColor = vec4(mix(uAmbient * 0.9, uFogColor, 0.35) * skirt * (1.0 - uNight * 0.85), skirt * 0.85);
       if (skirt <= 0.001) discard;
       return;
     }
@@ -160,7 +161,7 @@ const FRAG = /* glsl */ `
     col = mix(col, uFogColor * (1.0 - uNight * 0.7), haze * 0.65);
     float alpha = (1.0 - transmittance);
     alpha *= 1.0 - uNight * 0.25;
-    gl_FragColor = vec4(col, alpha);
+    fragColor = vec4(col, alpha);
   }
 `;
 
@@ -183,6 +184,7 @@ export class CloudLayer {
     this.mat = new THREE.ShaderMaterial({
       vertexShader: VERT,
       fragmentShader: FRAG,
+      glslVersion: THREE.GLSL3, // sampler3D requires GLSL ES 3.00
       uniforms: {
         uNoise: { value: this.noise },
         uCamPos: { value: new THREE.Vector3() },
