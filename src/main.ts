@@ -13,7 +13,7 @@ import { CameraRig } from './game/camera';
 import { AudioSystem, engineAudioParams } from './audio/engine';
 import { buildWorldModel, WorldModel, DISCOVERIES, AIRFIELDS, type EventDef, type ContractDef } from './sim/worldgen';
 import { makeSurfaceState, SurfaceType } from './sim/surface';
-import { clamp } from './sim/math';
+import { clamp, yawFor } from './sim/math';
 import { AIRCRAFT, AIRCRAFT_ECONOMY } from './sim/aircraftCatalog';
 import { AircraftEntity, type FlightInput } from './physics/aircraft';
 import { createAircraftView, type AircraftView } from './render/aircraftMesh';
