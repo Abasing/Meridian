@@ -9,6 +9,7 @@ import { createRenderer, setSunAngle } from './render/renderer';
 import { createVehicleView, type VehicleView } from './render/vehicleMesh';
 import { InputState } from './game/input';
 import { CameraRig } from './game/camera';
+import { AudioSystem, engineAudioParams } from './audio/engine';
 import { buildWorldModel, WorldModel } from './sim/worldgen';
 import { makeSurfaceState } from './sim/surface';
 import { WeatherSystem } from './sim/weather';
@@ -40,6 +41,7 @@ class Game {
   private weatherFx!: WeatherFx;
   private water!: WaterRenderer;
   private props!: PropsWorld;
+  private audio = new AudioSystem();
 
   async start(canvas: HTMLCanvasElement): Promise<void> {
     el('loading').style.display = 'flex';
@@ -67,6 +69,8 @@ class Game {
 
     setSunAngle(this.rc, this.worldTimeH, this.rc.scene);
     this.input.attach();
+    window.addEventListener('keydown', () => this.audio.ensure(), { once: true });
+    window.addEventListener('pointerdown', () => this.audio.ensure(), { once: true });
     this.input.onAction = (a) => {
       if (a === 'camera') this.camRig.mode = this.camRig.mode === 'chase' ? 'hood' : 'chase';
       if (a === 'reset') this.resetCar();
@@ -97,6 +101,7 @@ class Game {
     this.rc.scene.add(this.view.root);
     this.camRig.reset(this.car, this.rc.camera);
     el('vehicle-name').textContent = spec.name;
+    this.audio.setEngineProfile(engineAudioParams(spec.engine, spec.engine.peakTorqueNm));
   }
 
   private resetCar(): void {
@@ -170,6 +175,14 @@ class Game {
     this.view.update(this.car);
     this.camRig.update(frameDt, this.rc.camera, this.car);
     this.rc.renderer.render(this.rc.scene, this.rc.camera);
+
+    // audio follows the simulation (rpm/load/turbo, tire slip, wind)
+    const t = this.car.telemetry;
+    this.audio.updateGame(frameDt, {
+      engine: { rpm: t.rpm, load: t.engineLoad, boost: t.boost, vol: 1 },
+      tires: { slip: Math.max(t.slipRatio, t.slipAngle / 30), bumpiness: 0.3, speedKmh: t.speedKmh, vol: 1 },
+      wind: { speedMs: t.speedKmh / 3.6 + this.weather.params.windSpeed, weatherWindMs: this.weather.params.windSpeed },
+    });
 
     this.updateHud(frameDt, cp);
   };
