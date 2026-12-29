@@ -1,0 +1,143 @@
+// MERIDIAN - render/vehicleMesh.ts
+// Procedural vehicle meshes (slice 1): chassis composite + wheels, PBR
+// materials. The flagship RX-class high-detail loft lands in the assets pass.
+
+import * as THREE from 'three';
+import type { VehicleEntity, VehicleSpec } from '../physics/vehicle';
+
+export interface VehicleView {
+  root: THREE.Group;
+  wheels: THREE.Group[];
+  update(v: VehicleEntity): void;
+  dispose(): void;
+}
+
+function buildChassisMesh(spec: VehicleSpec, paint: number): THREE.Group {
+  const g = new THREE.Group();
+  const he = spec.halfExtents;
+  const paintMat = new THREE.MeshStandardMaterial({
+    color: paint, metalness: 0.65, roughness: 0.32,
+  });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x0c141c, metalness: 0.9, roughness: 0.12, transparent: true, opacity: 0.86,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x14161a, metalness: 0.4, roughness: 0.55 });
+
+  // main body
+  const body = new THREE.Mesh(new THREE.BoxGeometry(he.x * 2, he.y * 1.15, he.z * 2), paintMat);
+  body.position.y = 0;
+  body.castShadow = true;
+  g.add(body);
+
+  // lower skirt
+  const skirt = new THREE.Mesh(new THREE.BoxGeometry(he.x * 1.86, 0.16, he.z * 1.86), trimMat);
+  skirt.position.y = -he.y * 0.75;
+  skirt.castShadow = true;
+  g.add(skirt);
+
+  // cabin (greenhouse) — tapered via scaled box
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(he.x * 1.0, he.y * 0.85, he.z * 1.62), glassMat);
+  cabin.position.set(-he.x * 0.22, he.y * 0.78, 0);
+  cabin.castShadow = true;
+  g.add(cabin);
+
+  // roof
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(he.x * 0.92, 0.09, he.z * 1.5), paintMat);
+  roof.position.set(-he.x * 0.22, he.y * 1.16, 0);
+  g.add(roof);
+
+  // nose wedge
+  const nose = new THREE.Mesh(new THREE.BoxGeometry(he.x * 0.55, he.y * 0.55, he.z * 1.7), paintMat);
+  nose.position.set(he.x * 0.85, -he.y * 0.16, 0);
+  nose.castShadow = true;
+  g.add(nose);
+
+  // lights (emissive quads)
+  const headMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff6d8, emissiveIntensity: 1.4 });
+  for (const s of [-1, 1]) {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.1, 0.26), headMat);
+    hl.position.set(he.x * 1.12, 0.02, s * he.z * 0.62);
+    g.add(hl);
+  }
+  const tailMat = new THREE.MeshStandardMaterial({ color: 0x330000, emissive: 0xd02010, emissiveIntensity: 1.1 });
+  for (const s of [-1, 1]) {
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.09, 0.3), tailMat);
+    tl.position.set(-he.x * 1.12, 0.05, s * he.z * 0.6);
+    g.add(tl);
+  }
+
+  return g;
+}
+
+function buildWheelMesh(spec: VehicleSpec): THREE.Group {
+  const g = new THREE.Group();
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.92, metalness: 0.05 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0xb9bdc4, metalness: 0.9, roughness: 0.28 });
+  const tire = new THREE.Mesh(new THREE.CylinderGeometry(spec.wheel.radius, spec.wheel.radius, spec.wheel.width, 24), tireMat);
+  tire.rotation.z = Math.PI / 2; // cylinder axis -> X (wheel spin axis = local Z)
+  tire.castShadow = true;
+  g.add(tire);
+  const rim = new THREE.Mesh(new THREE.CylinderGeometry(spec.wheel.radius * 0.58, spec.wheel.radius * 0.58, spec.wheel.width * 1.02, 16), rimMat);
+  rim.rotation.z = Math.PI / 2;
+  g.add(rim);
+  // spokes
+  for (let i = 0; i < 5; i++) {
+    const spoke = new THREE.Mesh(new THREE.BoxGeometry(spec.wheel.width * 0.4, spec.wheel.radius * 1.02, 0.03), rimMat);
+    spoke.rotation.x = (i / 5) * Math.PI;
+    g.add(spoke);
+  }
+  return g;
+}
+
+/** Physics local axes: forward +X, up +Y. Three.js meshes match directly. */
+export function createVehicleView(spec: VehicleSpec, paint = 0xc23b22): VehicleView {
+  const root = new THREE.Group();
+  root.add(buildChassisMesh(spec, paint));
+  const wheels: THREE.Group[] = [];
+  for (let i = 0; i < 4; i++) {
+    const w = buildWheelMesh(spec);
+    wheels.push(w);
+    root.add(w);
+  }
+
+  const tmpPos = new THREE.Vector3();
+  const tmpQuat = new THREE.Quaternion();
+  const qSpin = new THREE.Quaternion();
+  const zAxis = new THREE.Vector3(0, 0, 1);
+  const yAxis = new THREE.Vector3(0, 1, 0);
+
+  return {
+    root, wheels,
+    update(v: VehicleEntity) {
+      const p = v.position;
+      const q = v.rotationQuat;
+      tmpPos.set(p.x, p.y, p.z);
+      tmpQuat.set(q.x, q.y, q.z, q.w);
+      root.position.copy(tmpPos);
+      root.quaternion.copy(tmpQuat);
+
+      for (let i = 0; i < 4; i++) {
+        const ws = v.wheelState(i);
+        // wheel world position: chassis-space conn + suspension drop
+        const local = new THREE.Vector3(ws.conn.x, ws.conn.y - ws.suspLen, ws.conn.z);
+        local.applyQuaternion(tmpQuat).add(tmpPos);
+        const w = wheels[i];
+        w.position.copy(local);
+        w.quaternion.copy(tmpQuat);
+        // steering around Y, spin around Z (wheel spin axis after cylinder rotation)
+        if (i < 2) w.rotateOnWorldAxis(yAxis, -ws.steering);
+        qSpin.setFromAxisAngle(zAxis, -ws.spin);
+        w.quaternion.multiply(qSpin);
+      }
+    },
+    dispose() {
+      root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.geometry) m.geometry.dispose();
+        const mat = m.material as THREE.Material | THREE.Material[];
+        if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+        else if (mat) mat.dispose();
+      });
+    },
+  };
+}

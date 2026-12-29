@@ -82,12 +82,13 @@ export class Rng {
     this.state = s === 0n ? 0x9e3779b97f4a7c15n : s;
   }
   next(): bigint {
+    const M = 0xffffffffffffffffn;
     let x = this.state;
-    x ^= (x >> 12n) & 0xffffffffffffffffn;
-    x = (x << 25n) & 0xffffffffffffffffn; x ^= x;
-    x ^= (x >> 27n) & 0xffffffffffffffffn;
+    x = (x ^ (x >> 12n)) & M;
+    x = (x ^ (x << 25n)) & M;
+    x = (x ^ (x >> 27n)) & M;
     this.state = x;
-    return (x * 0x2545f4914f6cdd1dn) & 0xffffffffffffffffn;
+    return (x * 0x2545f4914f6cdd1dn) & M;
   }
   /** float in [lo, hi) */
   range(lo: number, hi: number): number {

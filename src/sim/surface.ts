@@ -77,8 +77,9 @@ export interface SurfaceResult {
 export function wetGripAdjust(baseGrip: number, wetness: number, temperatureC: number): number {
   let g = baseGrip;
   g *= lerpSafe(1, 0.72, clamp01(wetness) * 0.8);
-  const iceRisk = clamp01((2 - temperatureC) / 4) * clamp01(wetness * 2);
-  g = lerpSafe(g, 0.14, iceRisk * 0.55);
+  // Near-freezing + standing water = black ice: grip trends toward the ice value.
+  const iceRisk = clamp01((2.5 - temperatureC) / 5) * clamp01(wetness * 2);
+  g = lerpSafe(g, 0.12, clamp01(iceRisk * 1.6));
   return g;
 }
 

@@ -6,20 +6,15 @@
 // this data). Tire tracks persist in world space across camera movement and
 // across save sessions (field is serialized with the profile).
 
-import { clamp, clamp01, lerp, Rng } from './math';
+import { clamp, lerp, Rng } from './math';
+
+const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 export interface SnowFieldParams {
   /** world-space rect covered (meters). */
   minX: number; minZ: number; maxX: number; maxZ: number;
   /** cell resolution (meters per cell). */
   cellSize: number;
-}
-
-interface SnowCell {
-  /** fresh fluffy snow (m). */
-  fresh: number;
-  /** compacted/solid snow (m). */
-  packed: number;
 }
 
 /**
@@ -128,9 +123,9 @@ export class SnowField {
     };
     const a = get(c0, r0), b = get(c0 + 1, r0), c = get(c0, r0 + 1), d = get(c0 + 1, r0 + 1);
     const depth = lerp(lerp(a.fresh + a.packed, b.fresh + b.packed, tx), lerp(c.fresh + c.packed, d.fresh + d.packed, tx), tz);
-    const fresh = lerp(lerp(a.fresh, b.fresh, tx), lerp(c.fresh, d.fresh, tx), tz);
-    return { depth, fresh: total > 1e-5 ? clamp01(fresh / total) : 1 };
-    function total() { return 1; } // (kept local: depth + fresh math above)
+    const freshSum = lerp(lerp(a.fresh, b.fresh, tx), lerp(c.fresh, d.fresh, tx), tz);
+    const totalSum = lerp(lerp(a.fresh + a.packed, b.fresh + b.packed, tx), lerp(c.fresh + c.packed, d.fresh + d.packed, tx), tz);
+    return { depth, fresh: totalSum > 1e-5 ? clamp01(freshSum / totalSum) : 1 };
   }
 
   /** Serialize (compact binary) for the save system. */

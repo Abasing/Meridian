@@ -97,8 +97,6 @@ export function makeRotaryEngine(peakTorqueNm: number, redlineRpm: number,
   };
 }
 
-const TURBO_STOCK: TurboParams = { maxBoostBar: 0.7, spoolRpm: 2600, fullBoostRpm: 4200, lagS: 0.55 };
-
 /**
  * Drivetrain simulator. One instance per vehicle (player, AI, traffic).
  * Call `step(dt)` with throttle/brake inputs and the driven axle's angular
@@ -168,7 +166,7 @@ export class Drivetrain {
     const curve = curveLookup(e.torqueCurve, rpm) * e.peakTorqueNm;
     const boostMul = 1 + (st.boostBar / 1.013) * 0.28; // ~28% per bar
     const limiter = rpm > e.redlineRpm ? 0 : 1;
-    const damageMul = 1 - (1 - st.engineWear) * 0.45;
+    const damageMul = (1 - (1 - st.engineWear) * 0.45) * (damaged ? 0.75 : 1);
     const driveTorque = curve * throttle * boostMul * limiter * damageMul;
     const brakeTorque = -e.engineBrakeNm * (1 - throttle) * clamp(rpm / e.redlineRpm, 0, 1);
     this.outputTorqueNm = driveTorque + brakeTorque;

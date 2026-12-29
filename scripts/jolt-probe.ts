@@ -20,14 +20,14 @@ async function main() {
 
   const groundCS = new Jolt.BodyCreationSettings(
     new Jolt.BoxShape(new Jolt.Vec3(200, 0.5, 80)),
-    new Jolt.Vec3(0, -0.5, 0), Jolt.Quat.prototype.sIdentity(),
+    new Jolt.RVec3(0, -0.5, 0), Jolt.Quat.prototype.sIdentity(),
     Jolt.EMotionType_Static, 0);
   const ground = bi.CreateBody(groundCS);
   bi.AddBody(ground.GetID(), Jolt.EActivation_DontActivate);
 
   const boxCS = new Jolt.BodyCreationSettings(
     new Jolt.BoxShape(new Jolt.Vec3(1, 1, 1)),
-    new Jolt.Vec3(0, 5, 0), Jolt.Quat.prototype.sIdentity(),
+    new Jolt.RVec3(0, 5, 0), Jolt.Quat.prototype.sIdentity(),
     Jolt.EMotionType_Dynamic, 1);
   boxCS.mOverrideMassProperties = Jolt.EOverrideMassProperties_CalculateInertia;
   boxCS.mMassPropertiesOverride = new Jolt.MassProperties();
@@ -62,13 +62,13 @@ async function probeVehicle() {
 
   const groundCS = new Jolt.BodyCreationSettings(
     new Jolt.BoxShape(new Jolt.Vec3(200, 0.5, 80)),
-    new Jolt.Vec3(0, -0.5, 0), Jolt.Quat.prototype.sIdentity(),
+    new Jolt.RVec3(0, -0.5, 0), Jolt.Quat.prototype.sIdentity(),
     Jolt.EMotionType_Static, 0);
   bi.AddBody(bi.CreateBody(groundCS).GetID(), Jolt.EActivation_DontActivate);
 
   const chassisCS = new Jolt.BodyCreationSettings(
     new Jolt.BoxShape(new Jolt.Vec3(2.1, 0.35, 0.9)),
-    new Jolt.Vec3(0, 1.0, 0), Jolt.Quat.prototype.sIdentity(),
+    new Jolt.RVec3(0, 1.0, 0), Jolt.Quat.prototype.sIdentity(),
     Jolt.EMotionType_Dynamic, 1);
   chassisCS.mOverrideMassProperties = Jolt.EOverrideMassProperties_CalculateInertia;
   chassisCS.mMassPropertiesOverride = new Jolt.MassProperties();

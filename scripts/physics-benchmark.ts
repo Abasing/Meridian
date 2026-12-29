@@ -183,13 +183,13 @@ async function benchJolt(): Promise<Metrics> {
   // ground + bumps
   const groundCS = new Jolt.BodyCreationSettings(
     new Jolt.BoxShape(new Jolt.Vec3(1050, 0.5, 80)),
-    new Jolt.Vec3(950, -0.5, 0), Jolt.Quat.prototype.sIdentity(),
+    new Jolt.RVec3(950, -0.5, 0), Jolt.Quat.prototype.sIdentity(),
     Jolt.EMotionType_Static, LAYER_STATIC);
   bodyInterface.AddBody(bodyInterface.CreateBody(groundCS).GetID(), Jolt.EActivation_DontActivate);
   for (let i = 0; i < 6; i++) {
     const cs = new Jolt.BodyCreationSettings(
       new Jolt.BoxShape(new Jolt.Vec3(3.0, 0.06, 1.0)),
-      new Jolt.Vec3(0, 0.06, 40 + i * 4), Jolt.Quat.prototype.sIdentity(),
+      new Jolt.RVec3(0, 0.06, 40 + i * 4), Jolt.Quat.prototype.sIdentity(),
       Jolt.EMotionType_Static, LAYER_STATIC);
     bodyInterface.AddBody(bodyInterface.CreateBody(cs).GetID(), Jolt.EActivation_DontActivate);
   }
@@ -197,7 +197,7 @@ async function benchJolt(): Promise<Metrics> {
   // chassis
   const chassisCS = new Jolt.BodyCreationSettings(
     new Jolt.BoxShape(new Jolt.Vec3(2.1, 0.35, 0.9)),
-    new Jolt.Vec3(0, 1.0, 0), Jolt.Quat.prototype.sIdentity(),
+    new Jolt.RVec3(0, 1.0, 0), Jolt.Quat.prototype.sIdentity(),
     Jolt.EMotionType_Dynamic, LAYER_MOVING);
   chassisCS.mOverrideMassProperties = Jolt.EOverrideMassProperties_CalculateInertia;
   chassisCS.mMassPropertiesOverride = new Jolt.MassProperties();

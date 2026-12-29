@@ -3,7 +3,9 @@
 // temperature model, wetness/snow accumulation, wind + gusts.
 // Deterministic from seed so replays/world state are reproducible.
 
-import { clamp, clamp01, fbm2D, lerp, Rng, wrapAnglePi } from './math';
+import { clamp, fbm2D, Rng, wrapAnglePi } from './math';
+
+const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 export enum WeatherState {
   Clear = 0, Cloudy, Overcast, Rain, Storm, Fog, Snowfall, Blizzard,
@@ -44,7 +46,8 @@ export interface WeatherSample extends WeatherParams {
   snowfallRateMPerHour: number;
 }
 
-const TRANSITIONS: Record<BiomeClass, readonly (readonly [WeatherState, WeatherState, number] | WeatherState[])[]> = {
+type TransitionRow = readonly [WeatherState, readonly WeatherState[]];
+const TRANSITIONS: Record<BiomeClass, readonly TransitionRow[]> = {
   // Markov-ish weighted transition tables per biome class
   temperate: [
     [WeatherState.Clear, [WeatherState.Clear, WeatherState.Cloudy, WeatherState.Cloudy, WeatherState.Fog]],
@@ -192,6 +195,7 @@ function stateBaseIntensity(s: WeatherState): number {
 }
 
 function stateTargets(s: WeatherState, biome: BiomeClass): { cloud: number; precip: number; fog: number; wind: number } {
+  void biome; // biome-specific overrides arrive with regional weather blending
   switch (s) {
     case WeatherState.Clear: return { cloud: 0.08, precip: 0, fog: 0.04, wind: 2.5 };
     case WeatherState.Cloudy: return { cloud: 0.45, precip: 0, fog: 0.06, wind: 3.5 };
