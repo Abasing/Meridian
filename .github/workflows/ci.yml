@@ -9,7 +9,10 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -20,6 +23,7 @@ jobs:
       - run: npx tsc --noEmit
       - run: npx vitest run
       - name: Physics benchmark (informational)
+        if: runner.os == 'Linux'
         run: npx tsx scripts/physics-benchmark.ts
 
   build:

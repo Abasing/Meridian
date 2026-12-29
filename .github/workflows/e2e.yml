@@ -1,0 +1,37 @@
+name: E2E
+
+# Plays the actual game in headless Chromium on every push:
+# boot → wheels settle → drive (telemetry asserted) → menu → flagship spawn.
+# Screenshots are uploaded as artifacts (also on failure).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Install Chromium (Playwright)
+        run: npx playwright install --with-deps chromium
+      - name: Run game E2E
+        run: node scripts/e2e.mjs
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screenshots-${{ github.sha }}
+          path: e2e-artifacts/
+          retention-days: 14
+          if-no-files-found: ignore

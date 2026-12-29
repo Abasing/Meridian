@@ -1,0 +1,43 @@
+name: Release
+
+# Tag a version (v0.x.y) to produce the distributable offline build:
+# dist/ is zipped and attached to a GitHub Release.
+# The zip is a playable offline game: unzip, serve or open, IndexedDB saves.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run
+      - run: npm run build
+      - name: Zip the distributable
+        run: |
+          cd dist
+          zip -r ../meridian-web-${GITHUB_REF_NAME}.zip .
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: meridian-web-*.zip
+          body: |
+            MERIDIAN — offline web build (${{ github.ref_name }})
+
+            **Play:** unzip and serve the folder (`npx serve` or any static host),
+            or open `index.html` via a local server. Progress persists in
+            IndexedDB on your machine — fully offline, no accounts.
+
+            Tested: ${{ github.sha }}
+          generate_release_notes: true
