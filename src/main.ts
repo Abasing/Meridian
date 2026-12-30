@@ -34,6 +34,7 @@ import { SaveManager } from './sim/save';
 import { CloudLayer } from './render/clouds';
 import { TrafficSystem, parkedCars, pedestrians, WalkingCrowd } from './sim/traffic';
 import { TrafficRenderer } from './render/trafficMeshes';
+import { ImpactFx } from './render/impactFx';
 import { DriftSession, grade, evaluateDriftEvent, type DriftEventDef } from './sim/drift';
 import { CharacterRig } from './game/character';
 import { ReplayRecorder, ReplayPlayer } from './sim/replay';
@@ -112,6 +113,8 @@ class Game {
   // ambient world life + drift scoring
   private traffic!: TrafficSystem;
   private trafficView!: TrafficRenderer;
+  private impactFx!: ImpactFx;
+  private prevSpeedMs = 0;
   private crowd!: WalkingCrowd;
   private parked: Array<{ x: number; z: number; headingRad: number; kind: string; colorIdx: number }> = [];
   private drift = new DriftSession();
@@ -181,6 +184,7 @@ class Game {
     // ambient traffic (kinematic scenery around the player) + parked cars + walkers
     this.traffic = new TrafficSystem(this.worldModel);
     this.trafficView = new TrafficRenderer(this.rc.scene);
+    this.impactFx = new ImpactFx(this.rc.scene);
     for (const p of parkedCars(this.worldModel)) this.parked.push(p);
     this.crowd = new WalkingCrowd(this.worldModel, pedestrians(this.worldModel));
     this.weatherFx = new WeatherFx(this.rc.scene, this.rc.scene.fog as THREE.Fog);
@@ -495,11 +499,14 @@ class Game {
     this.foot = null;
   }
 
-  /** Visual dents track body condition (repairs restore exactly). */
+  /** Visual dents track body condition (repairs restore exactly) — and the
+   *  physics feels them: dented bodies drag up to +28%. */
   private syncBodyDamage(): void {
     const v = this.profile.vehicles[this.profile.activeVehicle];
-    if (!v || !this.view) return;
-    this.view.setBodyDamage(Math.max(0, Math.min(1, 1 - v.condition.body)));
+    if (!v) return;
+    const level = Math.max(0, Math.min(1, 1 - v.condition.body));
+    if (this.view) this.view.setBodyDamage(level);
+    this.car?.setBodyDamage(level);
   }
 
   private resetCar(): void {
@@ -1033,6 +1040,21 @@ class Game {
       }
       if (steps === MAX_SUBSTEPS && this.accumulator > DT) this.accumulator = 0;
       this.physicsMs = performance.now() - phStart;
+
+      // hard-impact detection: sudden speed drop = wall/object slam
+      const nowMs = this.car.telemetry.speedKmh / 3.6;
+      const drop = this.prevSpeedMs - nowMs;
+      if (drop > 3.5) {
+        const intensity = Math.min(1.5, drop / 8);
+        const fwdV = this.car.forwardVec();
+        const cpv = this.car.position;
+        this.impactFx.spawn(cpv.x + fwdV.x * 1.6, cpv.y, cpv.z + fwdV.z * 1.6, intensity, fwdV.x, fwdV.z);
+        this.audio.playCrunch(intensity);
+        const v0 = this.profile.vehicles[this.profile.activeVehicle];
+        v0.condition.body = Math.max(0.05, v0.condition.body - intensity * 0.035);
+        this.syncBodyDamage();
+      }
+      this.prevSpeedMs = nowMs;
     } else if (!paused && this.mode === 'foot' && this.foot) {
       // on foot: character walks, car stays parked in the world
       const dist = this.foot.step(frameDt, {
@@ -1185,6 +1207,7 @@ class Game {
       const playerPos = this.mode === 'foot' && this.foot ? this.foot.position : this.car.position;
       if (!paused) this.crowd.update(frameDt, playerPos.x, playerPos.z);
       this.trafficView.syncPedestrians(this.crowd.walkers, (x, z) => this.worldModel.terrainHeight(x, z));
+      this.impactFx.update(paused ? 0 : frameDt);
     }
 
     // render

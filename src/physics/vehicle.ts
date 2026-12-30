@@ -40,6 +40,11 @@ export class VehicleEntity {
   private wheelSpin = [0, 0, 0, 0];
 
   // telemetry (HUD/audio consume)
+  /** visual+performance damage: 0 pristine .. 1 wrecked (dents = +drag) */
+  bodyDamageLevel = 0;
+  setBodyDamage(level: number): void {
+    this.bodyDamageLevel = Math.max(0, Math.min(1, level));
+  }
   telemetry = {
     speedKmh: 0, rpm: 0, gear: 0, boost: 0, coolant: 82,
     slipRatio: 0, slipAngle: 0, wheelContacts: 4, suspensionLoads: [0, 0, 0, 0] as number[],
@@ -223,7 +228,8 @@ export class VehicleEntity {
       const df = spec.downforceCoeff * speed * speed * dt;
       body.applyImpulse({ x: 0, y: -df, z: 0 }, true);
     }
-    const drag = spec.dragCoeff * speed * speed;
+    // body damage costs performance: dents add up to +28% aero drag
+    const drag = spec.dragCoeff * (1 + this.bodyDamageLevel * 0.28) * speed * speed;
     if (speed > 0.1) {
       body.applyImpulse({ x: (-v.x / speed) * drag * dt, y: 0, z: (-v.z / speed) * drag * dt }, true);
     }

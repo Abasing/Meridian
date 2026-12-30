@@ -290,6 +290,54 @@ export class AudioSystem {
     this.flybyVoice.update(relPos, relVel, spool);
   }
 
+  private crunchBuf: AudioBuffer | null = null;
+
+  /**
+   * Crash crunch: a low filtered noise slam + a metallic band ring.
+   * intensity 0.4 (scrape) .. 1.5 (wall slam).
+   */
+  playCrunch(intensity: number): void {
+    if (!this.ctx || !this.enabled) return;
+    const ctx = this.ctx;
+    if (ctx.state === 'suspended') void ctx.resume();
+    if (!this.crunchBuf) {
+      const len = Math.floor(ctx.sampleRate * 0.4);
+      this.crunchBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = this.crunchBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        const env = Math.pow(1 - i / len, 1.6);
+        d[i] = (Math.random() * 2 - 1) * env;
+      }
+    }
+    const t0 = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.crunchBuf;
+    src.playbackRate.value = 0.5 + Math.random() * 0.2;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 240 + intensity * 340;
+    const g = ctx.createGain();
+    g.gain.value = Math.min(1, 0.35 + intensity * 0.4);
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(this.master!);
+    src.start(t0);
+    // metallic ring on top for glass/plastic sparkle
+    const src2 = ctx.createBufferSource();
+    src2.buffer = this.crunchBuf;
+    src2.playbackRate.value = 2.1 + Math.random() * 0.6;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 2100 + Math.random() * 900;
+    bp.Q.value = 3.5;
+    const g2 = ctx.createGain();
+    g2.gain.value = Math.min(0.5, 0.1 + intensity * 0.28);
+    src2.connect(bp);
+    bp.connect(g2);
+    g2.connect(this.master!);
+    src2.start(t0 + 0.02);
+  }
+
   private stepBuf: AudioBuffer | null = null;
 
   /**
