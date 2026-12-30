@@ -87,3 +87,12 @@ Newest first. Keep concise. Push with code.
 - **v0.2.0 tagged** → release workflow built the distributable; Pages redeployed.
 - 124/124 tests, tsc clean, build clean, all four workflows green.
 - NEXT: animated pedestrians (shader limb swing per instance), cloud shadow projection shader onto terrain, mirage HiZ/impostors, Tauri (needs Rust toolchain), flight replay (record aircraft poses in fly mode too).
+
+## 2026-12-30 — Session 8 (flight replay, projected cloud shadows, living crowd)
+
+- **Flight replay**: fly mode records aircraft poses into the same ring buffer (playtimeS now advances while flying); T in the air replays the flight through AircraftView.update under a plane-sized orbit camera.
+- **Cloud shadows on terrain**: terrain material injects the cloud coverage field per fragment at world xz — the SAME 2-octave fbm + thresholds as the visible volumetrics, and the same uniform OBJECTS (coverage + wind), so shadows sweep across the landscape in lockstep with the sky. 0.42 darkening, vertex-color safe, program cache key pinned.
+- **Pedestrian idle animation**: per-instance deterministic phase + shader sway (upper-body drift, breathing bob, planted legs) — the crowd reads alive without pretending to walk.
+- **v0.3.0 tagged** → release workflow ships the distributable; Pages redeploys.
+- E2E full pass (shader injections compile; zero page errors). 124/124 tests.
+- NEXT: walking pedestrians along sidewalks (kinematic, following roads), mirage HiZ/impostors, Tauri (needs Rust), replay speed controls (slow-mo/scrub), damage deformation.
