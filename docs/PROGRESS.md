@@ -113,3 +113,16 @@ Newest first. Keep concise. Push with code.
 - **v0.5.0 tagged** → release workflow ships the distributable; Pages redeploys.
 - 134/134 tests, tsc clean, build clean, E2E full pass.
 - NEXT: damage affects gameplay (dents → drag/grip penalty beyond condition), mirage HiZ/impostors, damage particles (glass/plastic), biome river beds with water, Tauri.
+
+## 2026-12-30 — Session 11 (damage economy, crash feedback)
+
+- **Dents cost performance**: body damage adds up to +28% aero drag in the
+  vehicle physics — the visual dents from session 10 now make measurably
+  slower cars, so damage management (drive well, repair) is real gameplay.
+- **Crash feedback**: ImpactFx burst pool (glass shards + plastic fragments,
+  gravity, ground bounce, fade) spawned on hard impacts (speed-drop heuristic
+  >3.5 m/s/frame-batch), with a procedural crunch voice (low slam + metallic
+  ring) and body condition chipping that feeds back into drag + visuals.
+- **v0.6.0 tagged** → release shipped; Pages redeploys.
+- 134/134 tests, tsc clean, build clean, E2E full pass.
+- NEXT: mirage HiZ/impostors, river beds + water, damage smoke at high damage, Tauri.
