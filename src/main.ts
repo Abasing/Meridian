@@ -32,7 +32,7 @@ import { startContract, tickContract, contractPayout, contractObjective, type Co
 import { buildGateCourse, tickGateCourse, gateScore, makeLandingChallenge, scoreLanding, type GateCourse, type LandingChallenge } from './sim/flight';
 import { SaveManager } from './sim/save';
 import { CloudLayer } from './render/clouds';
-import { TrafficSystem, parkedCars, pedestrians } from './sim/traffic';
+import { TrafficSystem, parkedCars, pedestrians, WalkingCrowd } from './sim/traffic';
 import { TrafficRenderer } from './render/trafficMeshes';
 import { DriftSession, grade, evaluateDriftEvent, type DriftEventDef } from './sim/drift';
 import { CharacterRig } from './game/character';
@@ -112,6 +112,7 @@ class Game {
   // ambient world life + drift scoring
   private traffic!: TrafficSystem;
   private trafficView!: TrafficRenderer;
+  private crowd!: WalkingCrowd;
   private parked: Array<{ x: number; z: number; headingRad: number; kind: string; colorIdx: number }> = [];
   private drift = new DriftSession();
   private driftHud: HTMLDivElement | null = null;
@@ -124,6 +125,7 @@ class Game {
   private replayPlayer: ReplayPlayer | null = null;
   private replayActive = false;
   private replayOrbitAngle = 0;
+  private replayRate = 1;
   private replayHud: HTMLDivElement | null = null;
 
   // career + persistence
@@ -176,11 +178,11 @@ class Game {
     new RoadRenderer(this.worldModel, this.rc.scene).buildAll();
     this.props = new PropsWorld(this.worldModel, this.rc.scene);
     this.props.build();
-    // ambient traffic (kinematic scenery around the player) + parked cars + people
+    // ambient traffic (kinematic scenery around the player) + parked cars + walkers
     this.traffic = new TrafficSystem(this.worldModel);
     this.trafficView = new TrafficRenderer(this.rc.scene);
     for (const p of parkedCars(this.worldModel)) this.parked.push(p);
-    this.trafficView.placePedestrians(pedestrians(this.worldModel), (x, z) => this.worldModel.terrainHeight(x, z));
+    this.crowd = new WalkingCrowd(this.worldModel, pedestrians(this.worldModel));
     this.weatherFx = new WeatherFx(this.rc.scene, this.rc.scene.fog as THREE.Fog);
     this.water = new WaterRenderer(this.rc.scene, 0, 612);
     // persistent snow over the Cinderpeak region (physics grip + visual tracks)
@@ -893,7 +895,7 @@ class Game {
       this.replayHud.style.cssText = 'position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:40;color:#c8d2dc;background:rgba(8,11,15,0.7);border:1px solid rgba(255,255,255,0.1);padding:7px 16px;border-radius:6px;font-size:11px;letter-spacing:0.14em;pointer-events:none';
       document.body.appendChild(this.replayHud);
     }
-    this.replayHud.textContent = 'REPLAY — T / ESC exit';
+    this.replayHud.textContent = 'REPLAY 1.00x · ↑↓ speed · T / ESC exit';
     this.replayHud.style.display = 'block';
   }
 
@@ -1163,18 +1165,21 @@ class Game {
       this.rc.sun.intensity *= CloudLayer.cloudShadowFactor(wSample.cloudiness);
     }
 
-    // ambient traffic + parked cars follow terrain (visual sync, runs always)
+    // ambient traffic + parked cars + walking crowd (visual sync, runs always)
     {
       const agents = this.traffic.active();
       this.trafficCount = agents.length;
       this.trafficView.update(agents, (x, z) => this.worldModel.terrainHeight(x, z), this.parked);
-      this.trafficView.setIdleTime(this.profile.playtimeS);
+      if (!paused) this.crowd.update(frameDt);
+      this.trafficView.syncPedestrians(this.crowd.walkers, (x, z) => this.worldModel.terrainHeight(x, z));
     }
 
     // render
     if (this.replayActive && this.replayPlayer) {
-      // playback: pose from the recorder, slow cinematic orbit camera
-      const { pose, progress, done } = this.replayPlayer.update(frameDt * 1000);
+      // playback: pose from the recorder, slow cinematic orbit camera,
+      // speed ramp with up/down (0.25x .. 2x) — slow-mo for the good bits
+      this.replayRate = Math.max(0.25, Math.min(2, this.replayRate + this.input.photoHeight * frameDt * 0.9));
+      const { pose, progress, done } = this.replayPlayer.update(frameDt * 1000 * this.replayRate);
       const airborneReplay = this.mode === 'fly' && this.aircraftView;
       if (airborneReplay && this.aircraftView) {
         this.aircraftView.update(pose.x, pose.y, pose.z, pose.qx, pose.qy, pose.qz, pose.qw, this.aircraftPropAngle, 1);
@@ -1182,7 +1187,7 @@ class Game {
         this.view.applyPose(pose.x, pose.y, pose.z, pose.qx, pose.qy, pose.qz, pose.qw);
       }
       if (this.replayHud) {
-        this.replayHud.textContent = `REPLAY ${Math.round(progress * 100)}% · T / ESC exit`;
+        this.replayHud.textContent = `REPLAY ${this.replayRate.toFixed(2)}x · ↑↓ speed · ${Math.round(progress * 100)}% · T / ESC exit`;
       }
       this.replayOrbitAngle += frameDt * 0.22;
       const rp = pose;

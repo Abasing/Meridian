@@ -90,10 +90,22 @@ export interface ParkedVehicle {
 export interface Pedestrian {
   x: number;
   z: number;
-  /** facing: roughly toward the road */
+  /** facing: roughly toward the road (static layout) */
   headingRad: number;
   colorIdx: number;
   scale: number;
+  /** walking state (WalkingCrowd consumes these) */
+  roadIdx: number;
+  /** arc position along the sidewalk path */
+  s: number;
+  /** sidewalk side: +1 right of tangent, -1 left */
+  side: 1 | -1;
+  /** walking direction along the road */
+  dir: 1 | -1;
+  /** walking speed m/s */
+  speedMs: number;
+  /** walk-cycle phase (radians) */
+  phase: number;
 }
 
 export interface TrafficSystemOptions {
@@ -519,6 +531,7 @@ export const PED_CAP = 90;
 export function pedestrians(world: WorldModel): Pedestrian[] {
   const out: Pedestrian[] = [];
   const P = new Vec2(), T = new Vec2();
+  let roadIdx = 0;
   for (const road of world.roads.values()) {
     if (road.def.closed || road.def.surface !== SurfaceType.DryAsphalt) continue;
     let inCity = true;
@@ -526,7 +539,7 @@ export function pedestrians(world: WorldModel): Pedestrian[] {
       const region = world.regionAt(cx, cz);
       if (!region || region.biome !== 'city') { inCity = false; break; }
     }
-    if (!inCity) continue;
+    if (!inCity) { roadIdx++; continue; }
     const rng = new Rng(hash64('ped:' + road.def.id));
     const sp = road.spline;
     const L = sp.length;
@@ -537,7 +550,7 @@ export function pedestrians(world: WorldModel): Pedestrian[] {
       sp.pointAt(s, P);
       sp.tangentAt(s, T);
       // alternate sides; face the road (perpendicular to the tangent)
-      const side = rng.chance(0.5) ? 1 : -1;
+      const side: 1 | -1 = rng.chance(0.5) ? 1 : -1;
       const px = P.x + T.y * offset * side;
       const pz = P.y - T.x * offset * side;
       // face the road center: opposite the side offset direction
@@ -548,9 +561,68 @@ export function pedestrians(world: WorldModel): Pedestrian[] {
         headingRad: Math.atan2(faceZ, faceX) + rng.range(-0.5, 0.5),
         colorIdx: rng.rangeInt(0, TRAFFIC_COLOR_COUNT - 1),
         scale: rng.range(0.92, 1.1),
+        roadIdx,
+        s,
+        side,
+        dir: rng.chance(0.5) ? 1 : -1,
+        speedMs: 0.8 + rng.range(0, 0.8),
+        phase: rng.range(0, Math.PI * 2),
       });
       s += step + rng.range(0, 10);
     }
+    roadIdx++;
   }
   return out;
+}
+
+const WALK_STRIDE_M = 0.72; // arc distance per full walk cycle
+
+/**
+ * Turns the static sidewalk layout into a walking crowd: everyone advances
+ * along their road's sidewalk, turns around at the ends, keeps their walk
+ * cycle in sync with their stride. Deterministic. O(n) per tick, n = crowd.
+ */
+export class WalkingCrowd {
+  readonly walkers: Pedestrian[];
+  private roadList: Road[] = [];
+
+  constructor(world: WorldModel, layout: Pedestrian[] = pedestrians(world)) {
+    this.walkers = layout.map((p) => ({ ...p }));
+    for (const road of world.roads.values()) {
+      this.roadList.push(road);
+    }
+    this.refreshTransforms();
+  }
+
+  update(dt: number): void {
+    const d = Math.max(0, Math.min(0.5, dt));
+    if (d <= 0) return;
+    for (const w of this.walkers) {
+      const road = this.roadList[w.roadIdx];
+      if (!road) continue;
+      const L = road.spline.length;
+      w.s += w.dir * w.speedMs * d;
+      if (w.s >= L - 4) { w.s = L - 4; w.dir = -1; }
+      if (w.s <= 4) { w.s = 4; w.dir = 1; }
+      w.phase = (w.phase + (w.speedMs * d / WALK_STRIDE_M) * Math.PI * 2) % (Math.PI * 2);
+    }
+    this.refreshTransforms();
+  }
+
+  private refreshTransforms(): void {
+    const P = new Vec2(), T = new Vec2();
+    for (const w of this.walkers) {
+      const road = this.roadList[w.roadIdx];
+      if (!road) continue;
+      const sp = road.spline;
+      sp.pointAt(w.s, P);
+      sp.tangentAt(w.s, T);
+      const offset = (road.def.width * 0.5 + PED_EDGE_MARGIN_M) * w.side;
+      w.x = P.x + T.y * offset;
+      w.z = P.y - T.x * offset;
+      // face the walking direction (tangent flipped by dir)
+      const fx = T.x * w.dir, fz = T.y * w.dir;
+      w.headingRad = Math.atan2(fz, fx);
+    }
+  }
 }

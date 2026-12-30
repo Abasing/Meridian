@@ -8,6 +8,7 @@ import {
   TrafficSystem,
   parkedCars,
   pedestrians,
+  WalkingCrowd,
   TRAFFIC_FLEET_CAP,
   TRAFFIC_DESPAWN_M,
   TRAFFIC_MIN_GAP_M,
@@ -254,6 +255,49 @@ describe('pedestrians()', () => {
       for (const pv of parked) {
         expect(Math.hypot(pd.x - pv.x, pd.z - pv.z)).toBeGreaterThan(1.2);
       }
+    }
+  });
+});
+
+describe('WalkingCrowd', () => {
+  it('walkers advance along their sidewalk, deterministically', () => {
+    const a = new WalkingCrowd(world());
+    const b = new WalkingCrowd(world());
+    expect(a.walkers.length).toBeGreaterThan(10);
+    const x0 = a.walkers.map((w) => w.x);
+    a.update(0.25); a.update(0.25);
+    b.update(0.25); b.update(0.25);
+    // positions changed
+    let moved = 0;
+    for (let i = 0; i < a.walkers.length; i++) {
+      if (Math.abs(a.walkers[i].x - x0[i]) > 0.05) moved++;
+      expect(a.walkers[i].x).toBeCloseTo(b.walkers[i].x, 9);
+      expect(a.walkers[i].z).toBeCloseTo(b.walkers[i].z, 9);
+    }
+    expect(moved).toBeGreaterThan(a.walkers.length * 0.8);
+  });
+
+  it('walk phase advances with stride and stays in [0, 2π)', () => {
+    const c = new WalkingCrowd(world());
+    const p0 = c.walkers[0].phase;
+    c.update(0.72 / c.walkers[0].speedMs); // exactly one stride
+    const p1 = c.walkers[0].phase;
+    expect(Math.abs((p1 - p0) % (Math.PI * 2))).toBeCloseTo(0, 5);
+    for (const w of c.walkers) {
+      expect(w.phase).toBeGreaterThanOrEqual(0);
+      expect(w.phase).toBeLessThan(Math.PI * 2 + 1e-9);
+    }
+  });
+
+  it('walkers stay near their roads and turn around at the ends', () => {
+    const c = new WalkingCrowd(world());
+    for (let i = 0; i < 600; i++) c.update(0.25); // ~2.5 min sim
+    const roads = [...world().roads.values()];
+    for (const w of c.walkers) {
+      const road = roads[w.roadIdx];
+      const near = world().nearestRoad(w.x, w.z) as { road: { def: { id: string } } };
+      expect(near.road.def.id).toBe(road.def.id);
+      expect(w.dir === 1 || w.dir === -1).toBe(true);
     }
   });
 });

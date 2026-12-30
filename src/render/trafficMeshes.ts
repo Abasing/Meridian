@@ -25,7 +25,7 @@ export class TrafficRenderer {
   private p = new THREE.Vector3();
   private s = new THREE.Vector3(1, 1, 1);
   private pedMesh: THREE.InstancedMesh | null = null;
-  private idleUniform: { value: number } | null = null;
+  private walkAmp = { value: 1 };
 
   constructor(scene: THREE.Scene) {
     for (const [kind, sh] of Object.entries(SHAPES)) {
@@ -135,60 +135,60 @@ export class TrafficRenderer {
    * sim/traffic.pedestrians). Static poses — an honest limitation until
    * walk-cycle instancing lands.
    */
-  placePedestrians(
-    peds: readonly { x: number; z: number; headingRad: number; colorIdx: number; scale: number }[],
+  /**
+   * Sync the walking crowd (per frame): walk-cycle shader (legs scissor,
+   * arms counter-swing, bob) + per-instance transforms and phases.
+   */
+  syncPedestrians(
+    walkers: readonly { x: number; z: number; headingRad: number; colorIdx: number; scale: number; phase: number }[],
     heightAt: (x: number, z: number) => number,
   ): void {
-    if (this.pedMesh) {
-      this.group.remove(this.pedMesh);
-      this.pedMesh.geometry.dispose();
-      (this.pedMesh.material as THREE.Material).dispose();
-      this.pedMesh = null;
+    if (!walkers.length) return;
+    if (!this.pedMesh) {
+      const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.05 });
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uWalkAmp = this.walkAmp;
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nattribute float aPhase;\nuniform float uWalkAmp;')
+          .replace('#include <begin_vertex>', `#include <begin_vertex>
+float mrdSide = sign(position.x + 0.0001);
+float mrdLeg = step(position.y, 0.64) * step(0.0, position.y);
+float mrdArm = step(0.85, position.y) * step(0.17, abs(position.x)) * step(abs(position.x), 0.36);
+float mrdSwing = sin(aPhase + mrdSide * 3.14159);
+transformed.z += mrdSwing * 0.145 * mrdLeg * (1.0 - position.y / 0.64) * uWalkAmp;
+transformed.z -= mrdSwing * 0.085 * mrdArm * uWalkAmp;
+transformed.y += abs(sin(aPhase)) * 0.022 * uWalkAmp;
+transformed.x += cos(aPhase + mrdSide) * 0.006 * uWalkAmp * mrdArm;`);
+      };
+      mat.customProgramCacheKey = () => 'meridian-ped-walk';
+      const inst = new THREE.InstancedMesh(buildPedestrianGeometry(), mat, walkers.length);
+      inst.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(walkers.length * 3), 3);
+      inst.castShadow = true;
+      inst.frustumCulled = false;
+      inst.geometry.setAttribute('aPhase', new THREE.InstancedBufferAttribute(new Float32Array(walkers.length), 1));
+      const PED_COLORS = [0x3d4048, 0x5c4a3a, 0x2f4a5c, 0x54325a, 0x5c5c3a, 0x8a5c48, 0x36485e, 0x4a3d50];
+      for (let i = 0; i < walkers.length; i++) {
+        this.color.setHex(PED_COLORS[walkers[i].colorIdx % PED_COLORS.length]);
+        inst.setColorAt(i, this.color);
+      }
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      this.pedMesh = inst;
+      this.group.add(inst);
     }
-    if (!peds.length) return;
-    const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.05 });
-    // idle sway: per-instance phase, upper body drifts, legs planted
-    const idle = { value: 0 };
-    this.idleUniform = idle;
-    mat.onBeforeCompile = (shader) => {
-      shader.uniforms.uIdleTime = idle;
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute float aPhase;\nuniform float uIdleTime;')
-        .replace('#include <begin_vertex>', `#include <begin_vertex>
-float mrdUp = smoothstep(0.7, 1.55, position.y);
-transformed.x += (sin(uIdleTime * 1.1 + aPhase) * 0.5 + sin(uIdleTime * 0.73 + aPhase * 1.31) * 0.5) * 0.024 * mrdUp;
-transformed.z += cos(uIdleTime * 0.87 + aPhase * 0.81) * 0.014 * mrdUp;
-transformed.y += sin(uIdleTime * 1.7 + aPhase) * 0.008 * mrdUp;`);
-    };
-    mat.customProgramCacheKey = () => 'meridian-ped-idle';
-    const inst = new THREE.InstancedMesh(buildPedestrianGeometry(), mat, peds.length);
-    inst.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(peds.length * 3), 3);
-    inst.castShadow = true;
-    inst.frustumCulled = false;
-    const phases = new Float32Array(peds.length);
-    const PED_COLORS = [0x3d4048, 0x5c4a3a, 0x2f4a5c, 0x54325a, 0x5c5c3a, 0x8a5c48, 0x36485e, 0x4a3d50];
-    for (let i = 0; i < peds.length; i++) {
-      const pd = peds[i];
-      phases[i] = (pd.x * 0.37 + pd.z * 0.61) % (Math.PI * 2); // deterministic phase
+    const inst = this.pedMesh;
+    const phaseAttr = inst.geometry.getAttribute('aPhase') as THREE.InstancedBufferAttribute;
+    for (let i = 0; i < walkers.length; i++) {
+      const pd = walkers[i];
       this.q.setFromAxisAngle(this.up, -pd.headingRad);
       this.p.set(pd.x, heightAt(pd.x, pd.z), pd.z);
       this.s.set(pd.scale, pd.scale, pd.scale);
       this.m.compose(this.p, this.q, this.s);
       inst.setMatrixAt(i, this.m);
-      this.color.setHex(PED_COLORS[pd.colorIdx % PED_COLORS.length]);
-      inst.setColorAt(i, this.color);
+      phaseAttr.array[i] = pd.phase;
     }
     this.s.set(1, 1, 1);
     inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    inst.geometry.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phases, 1));
-    this.pedMesh = inst;
-    this.group.add(inst);
-  }
-
-  /** Advance the pedestrian idle clock (call per frame with sim seconds). */
-  setIdleTime(tS: number): void {
-    if (this.idleUniform) this.idleUniform.value = tS;
+    phaseAttr.needsUpdate = true;
   }
 }
 
