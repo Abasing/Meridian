@@ -152,3 +152,17 @@ Newest first. Keep concise. Push with code.
 - 137/137 tests, E2E full pass.
 - NEXT: mirage HiZ/impostors, river physics (floating/water drag for cars in
   the channel), frozen river near the lake, Tauri.
+
+## 2026-12-31 — Session 14 (river physics, frozen gorge)
+
+- **Water physics**: immersed surfaces get hydrodynamic drag (850+2400×depth
+  N/1000kg), 55% buoyant weight support, 55% grip loss — cars in the river
+  float low and crawl. Immersion computed per tick from the channel depth.
+- **Frozen upper river**: gorge waterY > 540 reads as Ice (drivable — connect
+  the frozen lake down the gorge!) and renders with an ice material; lower
+  reaches flow with the ocean shader.
+- **v0.9.0 tagged**.
+- NOTE: GitHub Actions queue was saturated for 1h+ during this session — the
+  session-13/14 runs are queued/backing up; all local verification green.
+- 139/139 tests, tsc clean, build clean.
+- NEXT: river flow animation on the ribbon, mirage HiZ/impostors, Tauri.
