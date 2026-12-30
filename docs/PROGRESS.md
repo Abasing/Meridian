@@ -78,3 +78,12 @@ Newest first. Keep concise. Push with code.
 - **Real UX bug caught by CI E2E**: a second Escape left the menu open (input handler early-returned on all actions while a screen was up). Fixed: Escape toggles any open screen closed. E2E now asserts open+close — regression-locked.
 - 122/122 tests, tsc clean, build clean, all four workflows green on the same commit.
 - NEXT: Playwright flight E2E (takeoff path), tag v0.2.0 once more content lands, mirage HiZ/impostors, Tauri.
+
+## 2026-12-30 — Session 7 (flight E2E, race replay, pedestrians)
+
+- **Flight scenario in the E2E**: grant the Sparrow 152 → full throttle from Meridian Intl → rotate once airspeed builds → assert climb >12 m AGL. The air career is now regression-locked on CI like the ground loop. Full pass: boot → drive → menu toggle → flagship 219k tris → takeoff 17m AGL → zero page errors.
+- **Race replay button**: results screen offers "Watch replay" — resumes and plays the recording of the race/drift just finished (the drive-mode recorder already captured it).
+- **Sidewalk pedestrians**: `pedestrians()` deterministic generator (city roads, facing traffic, alternate sides, scale jitter, cap 90, never inside parking slots) + instanced box-person renderer placed once at terrain height. Static poses — honest limitation until per-instance animation. Verified live: 55 people placed, visible roadside.
+- **v0.2.0 tagged** → release workflow built the distributable; Pages redeployed.
+- 124/124 tests, tsc clean, build clean, all four workflows green.
+- NEXT: animated pedestrians (shader limb swing per instance), cloud shadow projection shader onto terrain, mirage HiZ/impostors, Tauri (needs Rust toolchain), flight replay (record aircraft poses in fly mode too).
