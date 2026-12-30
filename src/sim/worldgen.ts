@@ -279,7 +279,15 @@ export class WorldModel {
   /** global spatial buckets: bucketKey -> road sample refs */
   private buckets = new Map<number, Array<{ road: Road; i: number }>>();
 
+  /** The Vetrost outflow river: lake → gorge → west of the city → the sea. */
+  readonly river: Spline = new Spline();
+  private riverSamples: Array<{ x: number; z: number; waterY: number; s: number }> = [];
+  private riverBuckets = new Map<number, number[]>();
+  private riverBucketSize = 64;
+  private buildingRiver = false;
+
   constructor() {
+    this.buildRiver();
     for (const def of ROADS) {
       const spline = new Spline().build(def.ctrl.map(([x, z]) => new Vec2(x, z)), def.closed);
       const road: Road = { def, spline, elev: new Float32Array(0) };
@@ -287,6 +295,102 @@ export class WorldModel {
     }
     this.computeRoadElevations();
     this.buildBuckets();
+  }
+
+  /**
+   * Design the river path + water line. Water descends from just below the
+   * frozen lake surface to the sea, following (a heavily smoothed version of)
+   * the pre-carve terrain, clamped monotonic non-increasing — rivers flow one
+   * way. Built FIRST so road elevations see the gorge carve and dip into
+   * natural fords where they cross.
+   */
+  private buildRiver(): void {
+    const pts: Vec2[] = [
+      new Vec2(-400, 3300),  // lake outflow
+      new Vec2(-550, 2800),  // gorge descent through the Cinderpeak foothills
+      new Vec2(-380, 2300),
+      new Vec2(-600, 1800),
+      new Vec2(-420, 1300),
+      new Vec2(-900, 800),   // west of downtown
+      new Vec2(-1200, 300),
+      new Vec2(-1450, -200),
+      new Vec2(-1300, -800),
+      new Vec2(-700, -1400),
+      new Vec2(-350, -1800),
+      new Vec2(-120, -2250), // river mouth at the sea
+    ];
+    this.river.build(pts, false);
+    const L = this.river.length;
+    // pre-carve terrain along the centerline (flag avoids recursion)
+    this.buildingRiver = true;
+    const raw: number[] = [];
+    const step = 6;
+    for (let s = 0; s <= L; s += step) {
+      const p = this.river.pointAt(s);
+      raw.push(this.baseTerrainHeight(p.x, p.y));
+    }
+    this.buildingRiver = false;
+    // smooth heavily, clamp monotonic non-increasing, water = terrain - 0.4
+    const n = raw.length;
+    const win = 26;
+    const smoothed: number[] = [];
+    for (let i = 0; i < n; i++) {
+      let sum = 0, cnt = 0;
+      for (let j = Math.max(0, i - win); j <= Math.min(n - 1, i + win); j++) { sum += raw[j]; cnt++; }
+      smoothed[i] = sum / cnt;
+    }
+    for (let i = 1; i < n; i++) {
+      if (smoothed[i] > smoothed[i - 1]) smoothed[i] = smoothed[i - 1]; // flows downhill only
+    }
+    // the mouth must reach the sea: blend the last stretch down to below sea level
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1);
+      if (t > 0.88) {
+        smoothed[i] = lerp(smoothed[i], -2.5, smoothStep(clamp01((t - 0.88) / 0.12)));
+      }
+    }
+    let idx = 0;
+    for (let s = 0; s <= L; s += step, idx++) {
+      const p = this.river.pointAt(s);
+      const waterY = idx === 0 ? Math.min(smoothed[0] - 0.4, 608) : smoothed[idx] - 0.4;
+      this.riverSamples.push({ x: p.x, z: p.y, waterY, s });
+    }
+    // buckets
+
+    for (let i = 0; i < this.riverSamples.length; i++) {
+      const sp = this.riverSamples[i];
+      const key = this.riverBucketKey(sp.x, sp.z);
+      let arr = this.riverBuckets.get(key);
+      if (!arr) { arr = []; this.riverBuckets.set(key, arr); }
+      arr.push(i);
+    }
+  }
+
+  private riverBucketKey(x: number, z: number): number {
+    const cx = Math.floor(x / this.riverBucketSize), cz = Math.floor(z / this.riverBucketSize);
+    return ((cx & 0xffff) * 65536 + (cz & 0xffff)) & 0x7fffffff;
+  }
+
+  /** Nearest river sample info (null = far from the river). */
+  riverInfo(x: number, z: number): { dist: number; waterY: number } | null {
+    const cx = Math.floor(x / this.riverBucketSize), cz = Math.floor(z / this.riverBucketSize);
+    let best = -1;
+    let bestD = Infinity;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const key = this.riverBucketKey((cx + dx) * this.riverBucketSize, (cz + dz) * this.riverBucketSize);
+        const arr = this.riverBuckets.get(key);
+        if (!arr) continue;
+        for (const i of arr) {
+          const sp = this.riverSamples[i];
+          const d = Math.hypot(sp.x - x, sp.z - z);
+          if (d < bestD) { bestD = d; best = i; }
+        }
+      }
+    }
+    if (best < 0) return null;
+    const sp = this.riverSamples[best];
+    return { dist: bestD, waterY: sp.waterY };
   }
 
   /**
@@ -320,6 +424,16 @@ export class WorldModel {
           sum += src[j]; cnt++;
         }
         smoothed[i] = sum / cnt;
+      }
+      // river crossings become BRIDGES: the smoothed profile can dip below
+      // the water line inside a gorge — clamp back above it so crossings are
+      // embankment bridges, never underwater fords
+      for (let i = 0; i < n; i++) {
+        const p = road.spline.samplePos(i);
+        const ri = this.riverInfo(p.x, p.y);
+        if (ri && ri.dist < 40 && smoothed[i] < ri.waterY + 0.8) {
+          smoothed[i] = ri.waterY + 0.8;
+        }
       }
       road.elev = smoothed;
     }
@@ -442,6 +556,21 @@ export class WorldModel {
       const edge2 = Math.min(x - 800, 4000 - x, z - (-1800), 2400 - z);
       const t2 = dm2 * clamp01(edge2 / 200) * 0.9;
       if (t2 > 0.001) h = lerp(h, this.erosionDesert.sample(x, z), t2);
+    }
+
+    // river gorge: the channel is forced down to the water line (a real gorge
+    // through the mountains), banks blend back over ~26 m. Runs BEFORE the
+    // coast and lake blends so the mouth merges with the sea and the lake
+    // basin stays intact. Roads crossing it dip into natural fords.
+    if (!this.buildingRiver) {
+      const ri = this.riverInfo(x, z);
+      if (ri && ri.dist < 34) {
+        const w = 7;
+        const bedY = ri.waterY - 1.5;
+        const target = bedY + 0.8 * Math.pow(Math.sin(Math.min(ri.dist, w) / w * Math.PI / 2), 2);
+        const t = smoothStep(clamp01((ri.dist - w) / 26));
+        h = lerp(target, h, t);
+      }
     }
 
     // ocean south of coastline (curved coast)

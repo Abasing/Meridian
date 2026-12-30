@@ -15,6 +15,8 @@ interface Placement { x: number; y: number; z: number; scale: number; rot: numbe
 function isBlocked(w: WorldModel, x: number, z: number, margin = 8): boolean {
   const near = w.nearestRoad(x, z);
   if (near && near.dist < near.road.def.width * 0.5 + margin) return true;
+  const ri = w.riverInfo(x, z);
+  if (ri && ri.dist < 16) return true; // keep the river channel clear
   return false;
 }
 

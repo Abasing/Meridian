@@ -13,7 +13,7 @@ export class WaterRenderer {
   private oceanMat: THREE.ShaderMaterial;
   private time = 0;
 
-  constructor(scene: THREE.Scene, seaLevel = 0, lakeLevel = 612) {
+  constructor(private scene: THREE.Scene, seaLevel = 0, lakeLevel = 612) {
     // ocean
     this.oceanMat = new THREE.ShaderMaterial({
       transparent: true,
@@ -74,6 +74,52 @@ export class WaterRenderer {
     this.lake.rotation.x = -Math.PI / 2;
     this.lake.position.set(-400, lakeLevel + 0.05, 3380);
     scene.add(this.lake);
+  }
+
+
+  /**
+   * River water ribbon: follows the worldgen river samples, 13 m wide, using
+   * the ocean shader so it shimmers with the same light. Per-vertex heights
+   * mean the river visibly descends from the mountains to the sea.
+   * Bridges/fords from road flattening cross above it.
+   */
+  buildRiver(world: import('../sim/worldgen').WorldModel): void {
+    const samples: Array<{ x: number; z: number; waterY: number }> = [];
+    const L = world.river.length;
+    const step = 6;
+    for (let s = 2; s <= L - 2; s += step) {
+      const p = world.river.pointAt(s);
+      const ri = world.riverInfo(p.x, p.y);
+      if (!ri) continue;
+      samples.push({ x: p.x, z: p.y, waterY: ri.waterY + 0.15 });
+    }
+    if (samples.length < 2) return;
+    const verts: number[] = [];
+    const idxs: number[] = [];
+    const halfW = 6.5;
+    for (let i = 0; i < samples.length; i++) {
+      const a = samples[Math.max(0, i - 1)];
+      const b = samples[Math.min(samples.length - 1, i + 1)];
+      let tx = b.x - a.x, tz = b.z - a.z;
+      const len = Math.hypot(tx, tz) || 1;
+      tx /= len; tz /= len;
+      const px = tz * halfW, pz = -tx * halfW;
+      const y = samples[i].waterY;
+      verts.push(samples[i].x + px, y, samples[i].z + pz);
+      verts.push(samples[i].x - px, y, samples[i].z - pz);
+      if (i > 0) {
+        const k = (i - 1) * 2;
+        idxs.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+      }
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(verts), 3));
+    geom.setIndex(idxs);
+    geom.computeVertexNormals();
+    const mesh = new THREE.Mesh(geom, this.oceanMat);
+    mesh.renderOrder = 1;
+    mesh.frustumCulled = false;
+    this.scene.add(mesh);
   }
 
   update(dt: number, playerX: number, playerZ: number, sunDir: THREE.Vector3, skyColor: THREE.Color): void {

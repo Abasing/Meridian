@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Spline, Rng, valueNoise2D, curveLookup, airDensityISA } from '../src/sim/math';
+import { buildWorldModel } from '../src/sim/worldgen';
 
 describe('Spline', () => {
   it('interpolates control points and computes length', () => {
@@ -59,5 +60,58 @@ describe('curveLookup + atmosphere', () => {
     expect(airDensityISA(0)).toBeCloseTo(1.225, 2);
     expect(airDensityISA(3000)).toBeLessThan(airDensityISA(0));
     expect(airDensityISA(11000)).toBeLessThan(airDensityISA(3000));
+  });
+});
+
+describe('river system', () => {
+  it('riverInfo finds the channel and the water line descends lake → sea', () => {
+    const w = buildWorldModel();
+    const gorge = w.riverInfo(-550, 2800);
+    expect(gorge).toBeTruthy();
+    expect(gorge!.dist).toBeLessThan(7);
+    expect(gorge!.waterY).toBeGreaterThan(300);
+    expect(gorge!.waterY).toBeLessThan(612);
+    const mouth = w.riverInfo(-120, -2250);
+    expect(mouth).toBeTruthy();
+    expect(mouth!.waterY).toBeLessThan(0); // below sea level
+  });
+
+  it('the channel is carved below its banks (away from bridge embankments)', () => {
+    const w = buildWorldModel();
+    // find a river point far from any road (road crossings are bridges)
+    let point: { x: number; z: number } | null = null;
+    for (let s = 0; s <= w.river.length; s += 12) {
+      const p = w.river.pointAt(s);
+      const ri = w.riverInfo(p.x, p.y);
+      const near = w.nearestRoad(p.x, p.y);
+      // outside the lake basin (waterY < 600) and far from roads (bridges)
+      if (near && near.dist > 60 && ri && ri.waterY < 530) { point = { x: p.x, z: p.y }; break; }
+    }
+    expect(point).toBeTruthy();
+    const ri = w.riverInfo(point!.x, point!.z)!;
+    expect(ri.dist).toBeLessThan(7);
+    const bed = w.terrainHeight(point!.x, point!.z);
+    // probe banks in four directions — tight meanders can put the adjacent
+    // channel east/west, so at least one cardinal side must rise above
+    const banks = [30, -30].flatMap((d) => [
+      w.terrainHeight(point!.x + d, point!.z),
+      w.terrainHeight(point!.x, point!.z + d),
+    ]);
+    const highestBank = Math.max(...banks);
+    expect(bed).toBeLessThan(ri.waterY); // water above the bed
+    expect(highestBank).toBeGreaterThan(bed + 2); // banks rise above the channel
+  });
+
+  it('road crossings bridge above the water line', () => {
+    const w = buildWorldModel();
+    for (const road of w.roads.values()) {
+      for (let i = 0; i < road.spline.sampleCount; i++) {
+        const p = road.spline.samplePos(i);
+        const ri = w.riverInfo(p.x, p.y);
+        if (ri && ri.dist < 40) {
+          expect(road.elev[i]).toBeGreaterThanOrEqual(ri.waterY + 0.7); // never underwater
+        }
+      }
+    }
   });
 });

@@ -192,6 +192,7 @@ class Game {
     this.crowd = new WalkingCrowd(this.worldModel, pedestrians(this.worldModel));
     this.weatherFx = new WeatherFx(this.rc.scene, this.rc.scene.fog as THREE.Fog);
     this.water = new WaterRenderer(this.rc.scene, 0, 612);
+    this.water.buildRiver(this.worldModel);
     // persistent snow over the Cinderpeak region (physics grip + visual tracks)
     this.snowField = new SnowField({ minX: -2600, minZ: 1800, maxX: 1800, maxZ: 4000, cellSize: 4 });
     this.snowField.addSnowfall(0.16, 0x51ce3d1n);
