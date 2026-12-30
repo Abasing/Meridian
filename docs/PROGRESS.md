@@ -96,3 +96,11 @@ Newest first. Keep concise. Push with code.
 - **v0.3.0 tagged** → release workflow ships the distributable; Pages redeploys.
 - E2E full pass (shader injections compile; zero page errors). 124/124 tests.
 - NEXT: walking pedestrians along sidewalks (kinematic, following roads), mirage HiZ/impostors, Tauri (needs Rust), replay speed controls (slow-mo/scrub), damage deformation.
+
+## 2026-12-30 — Session 9 (the crowd walks; replay slow-mo)
+
+- **Walking pedestrians**: WalkingCrowd (sim) advances the sidewalk population along road splines — 0.8–1.6 m/s, turnaround at road ends, walk phase locked to stride (0.72 m/cycle), heading tracks walk direction. Renderer syncs 56 instances per frame with a walk-cycle vertex shader (legs scissor by height band, arms counter-swing, stride bob) and a live per-instance phase attribute. Verified live: position drift, phase advance, heading tracking; 3 new sim tests. Honest note: sidewalk walkers don't yet avoid the player (traffic yields; people keep strolling) — collision-aware walking queued.
+- **Replay speed controls**: up/down ramps playback 0.25×–2×, live in the replay HUD — slow-mo for the good bits.
+- **v0.4.0 tagged** → release workflow shipped the distributable; Pages redeployed.
+- 127/127 tests, tsc clean, build clean, E2E full pass (walk shader compiles).
+- NEXT: player-aware pedestrians (dodge the car), mirage HiZ/impostors, damage deformation, replay scrub-bar, biome-eroded river beds with water.
