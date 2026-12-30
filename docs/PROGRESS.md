@@ -2,6 +2,21 @@
 
 Newest first. Keep concise. Push with code.
 
+## 2026-12-31 — Session 15 (synced to remote sessions 3-14, then continued)
+
+- Synced to upstream sessions 3-14 (clouds, presets+benchmark HUD, flagship
+  219k-tri mesh, traffic, drift scoring, on-foot character, replay, photo
+  mode, pedestrians, damage economy+smoke, rivers+buoyancy, PWA+Pages deploy,
+  Windows CI matrix). Local WIP dropped (superseded).
+- **River flow animation**: dedicated river shader — ripples advect downstream
+  (UV.v drift at 1.6x sea speed), drifting foam bands, bank foam.
+- **Tree impostors (mirage-inspired)**: baked billboard texture, crossed-quad
+  alpha-tested far trees, near/far split at 640m re-bucketed on 64m movement.
+  VERIFIED in Verdanwood: 238 near real / 2362 far impostors — far treeline
+  costs one draw call at 4 tris/tree vs ~38 (~91% reduction).
+- CI queue still saturated upstream (fd4d886 queued); local 139/139 green.
+- NEXT: mirage HiZ occlusion, distant-buildings impostors, Tauri (needs Rust).
+
 ## 2026-12-30 — Session 2 (optimization + fidelity directive)
 
 - **Erosion mountains shipped**: droplet hydraulic + talus thermal + rocky detail re-injection (321×161 grid, deterministic, 0.5s build). THREE bugs fixed en route: deposit wrote origin-height into arrival cell; deposit amount went negative and zeroed cells; cliff capacity uncapped stripped mountains. Valleys carve ~45m at depthScale 0.1.
