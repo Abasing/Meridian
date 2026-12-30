@@ -2,6 +2,27 @@
 
 Newest first. Keep concise. Push with code.
 
+## 2026-12-31 — Session 16 (career completion: the spec's last missing systems)
+
+- **Championship series** (spec: "championships"): 3 series (Circuit, Rally
+  Trophy, Ice Challenge) over existing events; finishing stages advances the
+  series, completing it pays a purse claim (₡12-15k + rep) via the new
+  Championships screen. advanceChampionships/claimChampionship pure + tested.
+- **Achievements** (spec: "achievements"): 15 defs evaluated over the profile
+  (wins, discoveries, flight hours, fleet size, licenses, reputation, series
+  champion, odometer, master tuner). Unlocks toast + live in an Achievements
+  screen. evaluateAchievements pure + tested.
+- **Paint shop** (spec: "New customization"): garage color swatches, ₡800 per
+  respray, mesh color refreshes live. repaintVehicle pure + tested.
+- **Expedition equipment** (spec: recovery/equipment): Outfitter screen —
+  winch (H-key self-recovery when flipped/beached), all-terrain tires (+12%
+  grip on gravel/dirt/mud/sand), tool kit (20% cheaper repairs), long-range
+  tank (30% lower hauling damage penalty). All four effects wired.
+- Known-issues sweep (earlier in session): traffic-player collision repel +
+  damage; on-foot contract/discovery detection.
+- E2E PASS (boot/drive/menu/flagship/flight), 148/148 tests (9 new), tsc
+  clean, build clean.
+
 ## 2026-12-31 — Session 15 (synced to remote sessions 3-14, then continued)
 
 - Synced to upstream sessions 3-14 (clouds, presets+benchmark HUD, flagship

@@ -28,6 +28,9 @@ import { PropsWorld } from './world/props';
 import { WeatherFx } from './render/weatherFx';
 import { WaterRenderer } from './render/water';
 import { RaceSession, type RacerState } from './sim/racing';
+import { advanceChampionships, claimChampionship } from './sim/championships';
+import { evaluateAchievements } from './sim/achievements';
+import { repaintVehicle, buyEquipment, EQUIPMENT_SHOP } from './sim/progression';
 import { startContract, tickContract, contractPayout, contractObjective, type ContractSession } from './sim/contracts';
 import { buildGateCourse, tickGateCourse, gateScore, makeLandingChallenge, scoreLanding, type GateCourse, type LandingChallenge } from './sim/flight';
 import { SaveManager } from './sim/save';
@@ -266,6 +269,29 @@ class Game {
   private setupUI(): void {
     this.ui = new UI({
       onStartContract: (c) => this.startContract(c),
+      onRepaint: (paint) => {
+        if (repaintVehicle(this.profile, this.profile.activeVehicle, paint)) {
+          this.spawnFromProfile(); // mesh color refresh
+          this.renderScreen();
+        }
+      },
+      onBuyEquipment: (id) => {
+        if (buyEquipment(this.profile, id)) {
+          this.foot && (this.foot as unknown as { refresh?: () => void }).refresh?.();
+          this.renderScreen();
+          const item = EQUIPMENT_SHOP.find((e) => e.id === id);
+          if (item) this.flashToast(`${item.name} acquired`);
+        }
+      },
+      onClaimChampionship: (id) => {
+        const pay = claimChampionship(this.profile, id);
+        if (pay) {
+          addReputation(this.profile, 'racer', pay.rep);
+          this.renderScreen();
+          this.flashToast(`Championship purse: +₡${pay.credits.toLocaleString()} · +${pay.rep} rep`);
+          void this.persist();
+        }
+      },
       onResume: () => this.resume(),
       onBuyVehicle: (id) => {
         if (buyVehicle(this.profile, id)) {
@@ -384,6 +410,9 @@ class Game {
     else if (this.screen === 'map') this.ui.renderMap(this.profile);
     else if (this.screen === 'journal') this.ui.renderJournal(this.profile);
     else if (this.screen === 'contracts') this.ui.renderContracts(this.profile);
+    else if (this.screen === 'championships') this.ui.renderChampionships(this.profile);
+    else if (this.screen === 'achievements') this.ui.renderAchievements(this.profile);
+    else if (this.screen === 'outfitter') this.ui.renderOutfitter(this.profile);
     else if (this.screen === 'settings') this.ui.renderSettings(this.quality);
   }
 
@@ -695,6 +724,20 @@ class Game {
       bestPos: Math.min(position, prevRecord?.bestPos ?? 99),
     };
     applyWear(this.profile.vehicles[this.profile.activeVehicle], 8 + event.rewardTier * 4, event.type === 'rally' ? 2.2 : 1.2);
+    // championship series advance + unlock toasts
+    for (const c of advanceChampionships(this.profile, event.id)) {
+      const pay = claimChampionship(this.profile, c.id);
+      if (pay) {
+        this.profile.credits += 0; // bonus already credited by claim
+        addReputation(this.profile, 'racer', pay.rep);
+        this.flashToast(`CHAMPIONSHIP WON: ${c.name} · +₡${pay.credits.toLocaleString()}`);
+      }
+    }
+    for (const a of evaluateAchievements(this.profile)) {
+      this.profile.achievements.push(a);
+      this.flashToast(`Achievement: ${a.replace(/_/g, ' ')}`);
+    }
+    void this.persist();
     void this.persist();
     this.clearAiViews();
     this.ui.hideRaceHud();
@@ -747,6 +790,7 @@ class Game {
         if (this.contract.phase === 'toDropoff' && this.contract.def.type !== 'photo') {
           this.flashToast('Cargo secured. Deliver it!');
         } else if (this.contract.phase === 'done') {
+          if (this.profile.equipment.fuelTank) this.contract.damagePenalty *= 0.7;
           const payout = contractPayout(this.contract);
           this.profile.credits += payout.credits;
           addXp(this.profile, 'expedition', payout.xp);
@@ -1036,6 +1080,10 @@ class Game {
           st.freshFraction = snowSample.fresh;
         }
         this.car.setSurfaceState(st);
+      // all-terrain tire set: grip bonus on soft/rough surfaces
+      this.car.gripMultiplier = this.profile.equipment.tires &&
+        (st.base === SurfaceType.Gravel || st.base === SurfaceType.Dirt ||
+         st.base === SurfaceType.Mud || st.base === SurfaceType.Sand) ? 1.12 : 1;
         this.car.step(DT, input);
         this.world.step();
         // wheel-by-wheel snow compaction + persistent track ribbons

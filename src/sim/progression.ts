@@ -84,7 +84,43 @@ export interface Profile {
   discoveries: string[];
   photos: PhotoEntry[];
   equipment: { winch: boolean; fuelTank: boolean; tires: boolean; tools: boolean };
+  achievements: string[];
   worldTimeH: number;
+}
+
+// ---------------------------------------------------------------- equipment
+
+export const EQUIPMENT_SHOP = [
+  { id: 'winch', name: 'Recovery Winch', price: 9500, blurb: 'Right the car when flipped or beached (press H when nearly stopped).' },
+  { id: 'tires', name: 'All-Terrain Tire Set', price: 6800, blurb: '+12% grip on gravel, dirt, mud and sand. Fitted to the active car.' },
+  { id: 'tools', name: 'Roadside Tool Kit', price: 4500, blurb: 'Repairs cost 20% less.' },
+  { id: 'fuelTank', name: 'Long-Range Fuel Tank', price: 6000, blurb: 'Hauling contracts take 30% less damage penalty.' },
+] as const;
+
+export function buyEquipment(p: Profile, id: string): boolean {
+  const item = EQUIPMENT_SHOP.find((e) => e.id === id);
+  if (!item || p.equipment[id as keyof typeof p.equipment]) return false;
+  if (p.credits < item.price) return false;
+  p.credits -= item.price;
+  p.equipment[id as keyof typeof p.equipment] = true;
+  return true;
+}
+
+/** Tools discount applied on top of the base repair cost. */
+export function repairCostFor(p: Profile, v: OwnedVehicle): number {
+  const base = repairCost(v);
+  return p.equipment.tools ? Math.round(base * 0.8) : base;
+}
+
+/** Paint customization: ₡800 flat, updates the car's paint. */
+export const PAINT_PRICE = 800;
+export const PAINT_OPTIONS = [0x3a7bd5, 0xc9302c, 0xe0a13a, 0x2f6f4f, 0x7a3f9d, 0xe8e6e0, 0x28282e, 0xd8b024, 0xb3591e, 0x1f6feb];
+export function repaintVehicle(p: Profile, index: number, paint: number): boolean {
+  const v = p.vehicles[index];
+  if (!v || p.credits < PAINT_PRICE) return false;
+  p.credits -= PAINT_PRICE;
+  v.paint = paint;
+  return true;
 }
 
 export function freshProfile(name = 'Rookie'): Profile {
@@ -115,6 +151,7 @@ export function freshProfile(name = 'Rookie'): Profile {
     discoveries: [],
   photos: [],
     equipment: { winch: false, fuelTank: false, tires: false, tools: false },
+    achievements: [],
     worldTimeH: 9,
   };
 }
@@ -199,7 +236,7 @@ export function repairCost(v: OwnedVehicle): number {
 export function repairVehicle(p: Profile, index: number): boolean {
   const v = p.vehicles[index];
   if (!v) return false;
-  const cost = repairCost(v);
+  const cost = p.equipment.tools ? Math.round(repairCost(v) * 0.8) : repairCost(v);
   if (p.credits < cost) return false;
   p.credits -= cost;
   v.condition = { engine: 1, susp: 1, tires: 1, body: 1 };

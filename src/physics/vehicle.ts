@@ -31,6 +31,8 @@ export class VehicleEntity {
   readonly controller: RAPIER.DynamicRayCastVehicleController;
   readonly drivetrain: Drivetrain;
   private surfaceState: SurfaceState;
+  /** equipment/fleet-wide grip multiplier (all-terrain tire set etc.). */
+  gripMultiplier = 1;
   private tireCompound: TireCompound;
 
   // runtime state
@@ -202,7 +204,7 @@ export class VehicleEntity {
       this.controller.setWheelBrake(i, brakeTq);
 
       // grip: surface × compound; reduce lateral grip on handbrake (drift)
-      let slip = BASE_FRICTION_SLIP * surf.grip;
+      let slip = BASE_FRICTION_SLIP * surf.grip * this.gripMultiplier;
       if (input.handbrake && i >= 2) slip *= 0.42;
       slip *= this.landingScale;
       // tire load sensitivity (icurtis1)

@@ -8,10 +8,13 @@ import { LICENSE_REQS, levelOf, reputationTier, sellValue, repairCost, type Lice
 import { upgradeCost } from '../sim/vehicleCatalog';
 import { VEHICLE_ECONOMY, VEHICLE_SPECS, UPGRADE_KEYS, MAX_UPGRADE_LEVEL, applyUpgrades } from '../sim/vehicleCatalog';
 import { AIRCRAFT, AIRCRAFT_ECONOMY } from '../sim/aircraftCatalog';
+import { CHAMPIONSHIPS, seriesProgress } from '../sim/championships';
+import { ACHIEVEMENTS } from '../sim/achievements';
+import { EQUIPMENT_SHOP, PAINT_OPTIONS } from '../sim/progression';
 import { EVENTS, DISCOVERIES, AIRFIELDS, ROADS, CONTRACTS, type EventDef } from '../sim/worldgen';
 import { tireName } from '../sim/surface';
 
-export type UIScreen = 'none' | 'menu' | 'garage' | 'hangar' | 'events' | 'map' | 'journal' | 'results' | 'licenses' | 'contracts' | 'settings';
+export type UIScreen = 'none' | 'menu' | 'garage' | 'hangar' | 'events' | 'map' | 'journal' | 'results' | 'licenses' | 'contracts' | 'settings' | 'championships' | 'achievements' | 'outfitter';
 
 export interface UICallbacks {
   onResume(): void;
@@ -28,6 +31,9 @@ export interface UICallbacks {
   onToggleAudio(): void;
   onQuitToMenu(): void;
   onSetQualityPreset(preset: 'low' | 'medium' | 'high' | 'ultra'): void;
+  onRepaint(paint: number): void;
+  onBuyEquipment(id: string): void;
+  onClaimChampionship(id: string): void;
   onSetQualityField(field: string, delta: number): void;
   onToggleBenchmark(): void;
   onOpenSettings(): void;
@@ -151,6 +157,9 @@ export class UI {
       ['Map', 'World of Vantara', () => { this.renderMap(profile); }],
       ['Journal', 'Expedition discoveries', () => { this.renderJournal(profile); }],
       ['Contracts', 'Expedition work', () => { this.renderContracts(profile); }],
+      ['Championships', 'Series progress', () => { this.renderChampionships(profile); }],
+      ['Achievements', `${(profile.achievements ?? []).length} unlocked`, () => { this.renderAchievements(profile); }],
+      ['Outfitter', 'Expedition equipment', () => { this.renderOutfitter(profile); }],
       ['Settings', 'Quality · benchmark', () => { this.cb.onOpenSettings(); }],
       ['Audio', 'Toggle sound', () => this.cb.onToggleAudio()],
       ['Save', 'Save now', () => this.cb.onQuitToMenu()],
@@ -230,6 +239,27 @@ export class UI {
       this.btn(r, `Repair ₡${repairCost(v).toLocaleString()}`, () => this.cb.onRepairVehicle(i), profile.credits < repairCost(v) || repairCost(v) <= 120);
       this.btn(r, `Sell ₡${sellValue(v).toLocaleString()}`, () => this.cb.onSellVehicle(i), sellValue(v) <= 0 || (profile.vehicles.length === 1 && i === 0), true);
     });
+    // paint shop for the active vehicle (spec: "New customization")
+    const activeCar = profile.vehicles[profile.activeVehicle];
+    {
+      const head = document.createElement('div');
+      head.className = 'ui-sub';
+      head.textContent = 'paint shop — ₡800 per respray';
+      head.style.marginTop = '16px';
+      p.appendChild(head);
+      const r = this.row(p, `<div><div class="t">Respray</div><div class="d">Pick a color for your ${VEHICLE_SPECS.get(activeCar.id)?.name ?? 'car'}.</div></div>`);
+      const swatches = document.createElement('div');
+      swatches.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;';
+      for (const paint of PAINT_OPTIONS) {
+        const sw = document.createElement('button');
+        sw.title = `repaint #${paint.toString(16)}`;
+        sw.style.cssText = `width:26px;height:26px;border-radius:5px;border:2px solid ${activeCar.paint === paint ? '#e0a13a' : 'rgba(255,255,255,0.25)'};background:#${paint.toString(16).padStart(6, '0')};cursor:pointer;`;
+        sw.onclick = () => this.cb.onRepaint(paint);
+        swatches.appendChild(sw);
+      }
+      r.appendChild(swatches);
+    }
+
     // upgrades for active vehicle
     const active = profile.vehicles[profile.activeVehicle];
     const spec = VEHICLE_SPECS.get(active.id);
@@ -326,6 +356,51 @@ export class UI {
         <div><div class="t">${c.title} <span style="color:#e0a13a;font-size:12px">₡${c.pay.toLocaleString()}</span></div>
         <div class="d">${c.description}</div></div>`);
       this.btn(r, 'Accept', () => this.cb.onStartContract(c));
+    }
+  }
+
+  // ------------------------------------------------------------------ championships
+
+  renderChampionships(profile: Profile): void {
+    this.show('championships');
+    const p = this.panel('CHAMPIONSHIPS', 'finish every stage of a series to claim the purse');
+    for (const c of CHAMPIONSHIPS) {
+      const prog = seriesProgress(profile, c.id);
+      const bar = '▮'.repeat(prog.done) + '▯'.repeat(prog.total - prog.done);
+      const r = this.row(p, `
+        <div><div class="t">${c.name} <span style="color:#e0a13a">${bar}</span></div>
+        <div class="d">${c.blurb} · purse ₡${c.bonusCredits.toLocaleString()} + ${c.bonusRep} rep</div></div>`);
+      this.btn(r, prog.claimed ? 'CLAIMED' : prog.done >= prog.total ? `CLAIM ₡${c.bonusCredits.toLocaleString()}` : `${prog.done}/${prog.total}`,
+        () => this.cb.onClaimChampionship(c.id), prog.claimed || prog.done < prog.total);
+    }
+  }
+
+  // ------------------------------------------------------------------ achievements
+
+  renderAchievements(profile: Profile): void {
+    this.show('achievements');
+    const unlocked = new Set(profile.achievements ?? []);
+    const p = this.panel('ACHIEVEMENTS', `${unlocked.size} / ${ACHIEVEMENTS.length} unlocked`);
+    for (const a of ACHIEVEMENTS) {
+      const got = unlocked.has(a.id);
+      this.row(p, `
+        <div><div class="t" style="${got ? 'color:#e0a13a' : 'opacity:0.45'}">${got ? '★' : '☆'} ${a.name}</div>
+        <div class="d">${a.desc}</div></div>`);
+    }
+  }
+
+  // ------------------------------------------------------------------ outfitter
+
+  renderOutfitter(profile: Profile): void {
+    this.show('outfitter');
+    const p = this.panel('OUTFITTER', 'expedition equipment — permanent, fleet-wide');
+    for (const item of EQUIPMENT_SHOP) {
+      const owned = profile.equipment[item.id as keyof typeof profile.equipment];
+      const r = this.row(p, `
+        <div><div class="t">${item.name} — ₡${item.price.toLocaleString()}</div>
+        <div class="d">${item.blurb}</div></div>`);
+      this.btn(r, owned ? 'OWNED' : 'BUY', () => this.cb.onBuyEquipment(item.id),
+        owned || profile.credits < item.price);
     }
   }
 

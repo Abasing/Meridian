@@ -72,6 +72,7 @@ const ACTION_MAP: Record<string, string> = {
   'KeyG': 'gear',
   'KeyX': 'exit-vehicle',
   'KeyP': 'photo',
+  'KeyH': 'winch',
   'KeyT': 'replay',
   'Enter': 'capture',
 };
