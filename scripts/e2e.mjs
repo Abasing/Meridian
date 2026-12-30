@@ -104,8 +104,40 @@ try {
   if (tris < 100000) throw new Error(`flagship LOD0 unexpectedly small: ${tris}`);
   await page.screenshot({ path: `${ART}/04-flagship.png` });
 
+  // air career: grant the trainer, take off from Meridian Intl, assert climb
+  await page.evaluate(() => {
+    const g = window.__game;
+    if (!g.profile.aircraft.some((a) => a.id === 'sparrow_152')) {
+      g.profile.aircraft.push({ id: 'sparrow_152', hours: 0, condition: 1 });
+    }
+    g.enterFlyMode('sparrow_152');
+  });
+  await page.waitForTimeout(1500);
+  // full throttle; rotate (elevator) once airspeed builds, like a real pilot
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'w' })));
+  let rotated = false;
+  let agl = 0;
+  for (let i = 0; i < 220; i++) {
+    await page.waitForTimeout(1000);
+    agl = await page.evaluate(() => {
+      const g = window.__game;
+      if (g.mode !== 'fly' || !g.aircraft) return -1;
+      return g.aircraft.position.y - g.worldModel.terrainHeight(g.aircraft.position.x, g.aircraft.position.z);
+    });
+    if (!rotated && i > 70) {
+      rotated = true;
+      await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowUp', key: 'ArrowUp' })));
+    }
+    if (agl > 12) break;
+  }
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW', key: 'w' })));
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowUp', key: 'ArrowUp' })));
+  console.log(`flight: ${Math.round(agl)} m AGL`);
+  if (!(agl > 12)) throw new Error(`aircraft did not take off (${Math.round(agl)} m AGL)`);
+  await page.screenshot({ path: `${ART}/05-takeoff.png` });
+
   if (pageErrors.length) throw new Error(`page errors: ${pageErrors.join(' | ')}`);
-  console.log('E2E PASS — boot, drive, menu, flagship, no page errors');
+  console.log('E2E PASS — boot, drive, menu, flagship, takeoff, no page errors');
   exitCode = 0;
 } catch (e) {
   console.error('E2E FAIL:', e);
