@@ -737,8 +737,11 @@ class Game {
   }
 
   private tickContractAndFlight(dtS: number): void {
-    if (this.contract && this.mode === 'drive') {
-      const p = this.car.position;
+    // contracts work on foot near the parked car too (KNOWN ISSUE (d) sweep):
+    // the delivery radius check uses the active position, the cargo wears on
+    // the vehicle either way
+    if (this.contract && this.mode !== 'fly') {
+      const p = this.mode === 'foot' && this.foot ? this.foot.position : this.car.position;
       const ev = tickContract(this.contract, p.x, p.z, dtS, this.profile.vehicles[this.profile.activeVehicle].condition.body, this.car.telemetry.speedKmh);
       if (ev === 'arrived') {
         if (this.contract.phase === 'toDropoff' && this.contract.def.type !== 'photo') {
@@ -812,7 +815,10 @@ class Game {
   }
 
   private checkDiscoveries(): void {
-    const p = this.car.position;
+    // works on foot too: track the ACTIVE position (character or car)
+    const p = this.mode === 'foot' && this.foot
+      ? this.foot.position
+      : this.car.position;
     for (const d of DISCOVERIES) {
       if (this.profile.discoveries.includes(d.id)) continue;
       if (Math.hypot(p.x - d.pos.x, p.z - d.pos.y) < d.radius) {
@@ -1152,6 +1158,27 @@ class Game {
 
       // ambient traffic advance + free-roam drift scoring
       this.traffic.update(this.car.position.x, this.car.position.z, frameDt, this.car.telemetry.speedKmh);
+      // traffic collision: kinematic fleet absorbs the hit — repel the player,
+      // crunch audio + body damage on hard contact (KNOWN ISSUE (e) sweep)
+      for (const agent of this.traffic.active()) {
+        const cp = this.car.position;
+        const dx = cp.x - agent.x, dz = cp.z - agent.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 > 10.2) continue; // ~3.2 m contact radius
+        const d = Math.max(0.4, Math.sqrt(d2));
+        const closing = Math.abs(this.car.telemetry.speedKmh - agent.speedKmh) / 3.6;
+        if (closing < 1) continue;
+        const nx = dx / d, nz = dz / d;
+        const impulse = Math.min(3.2, closing * 0.45);
+        this.car.body.applyImpulse({ x: nx * impulse * this.car.spec.massKg, y: 0, z: nz * impulse * this.car.spec.massKg }, true);
+        const intensity = Math.min(1.2, closing / 9);
+        this.audio.playCrunch(intensity);
+        const fv = this.profile.vehicles[this.profile.activeVehicle];
+        fv.condition.body = Math.max(0.05, fv.condition.body - intensity * 0.02);
+        this.syncBodyDamage();
+        this.flashToast('Watch the traffic!');
+        break; // one contact per frame is enough
+      }
       const driftGrip = this.snowField.sample(this.car.position.x, this.car.position.z).depth > 0.01 ? 0.55
         : (1 - this.weather.wetness * 0.35);
       const bankedBefore = this.drift.total;

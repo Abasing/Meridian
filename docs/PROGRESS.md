@@ -17,6 +17,21 @@ Newest first. Keep concise. Push with code.
 - CI queue still saturated upstream (fd4d886 queued); local 139/139 green.
 - NEXT: mirage HiZ occlusion, distant-buildings impostors, Tauri (needs Rust).
 
+## 2026-12-31 — Session 15b (known-issues sweep)
+
+- **Traffic-player collision** (KNOWN ISSUE (e)): kinematic fleet now repels the
+  player car on contact — closing-speed impulse, crunch audio, body damage,
+  toast. One contact per frame cap.
+- **Contracts + discoveries work on foot** (KNOWN ISSUE (d)): detection uses
+  the active position (character or car); contract cargo still wears on the
+  vehicle. Photo contracts already position-based.
+- Footsteps were already live (session 4) — no work needed.
+- Regression: project's own Playwright E2E PASS (boot, drive, menu, flagship
+  219,464 tris LOD0, flight takeoff 17 m AGL, no page errors) with the fixes
+  in. 139/139 tests, tsc clean, build clean.
+- Note: Playwright browser cache lost in sandbox recycle — reinstall via
+  `npx playwright install chromium-headless-shell` (~2 MB, quick).
+
 ## 2026-12-30 — Session 2 (optimization + fidelity directive)
 
 - **Erosion mountains shipped**: droplet hydraulic + talus thermal + rocky detail re-injection (321×161 grid, deterministic, 0.5s build). THREE bugs fixed en route: deposit wrote origin-height into arrival cell; deposit amount went negative and zeroed cells; cliff capacity uncapped stripped mountains. Valleys carve ~45m at depthScale 0.1.
