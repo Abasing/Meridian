@@ -104,3 +104,12 @@ Newest first. Keep concise. Push with code.
 - **v0.4.0 tagged** → release workflow shipped the distributable; Pages redeployed.
 - 127/127 tests, tsc clean, build clean, E2E full pass (walk shader compiles).
 - NEXT: player-aware pedestrians (dodge the car), mirage HiZ/impostors, damage deformation, replay scrub-bar, biome-eroded river beds with water.
+
+## 2026-12-30 — Session 10 (crowd safety, dents, scrubbing)
+
+- **Player-aware pedestrians**: within 14m walkers stop walking and face the vehicle; within 5.5m they sidestep away (capped 2.2m dodge along the road-perpendicular, decays back once clear). Heading tracks the threat. Wired for both drive and foot modes. 3 new tests.
+- **Visible body damage**: render/deform.ts — deterministic per-vehicle dent sites + vertex displacement (pure math, 4 tests). Paint meshes (composite body/nose, flagship hull LOD0) deform as body condition drops; computeVertexNormals on change; repairs restore exactly. Wired: wear accrues dents, repair clears them, spawn applies saved damage.
+- **Replay scrub**: A/D or arrows scrub through the recording (ReplayPlayer.seek/seekMs), alongside the existing speed ramp.
+- **v0.5.0 tagged** → release workflow ships the distributable; Pages redeploys.
+- 134/134 tests, tsc clean, build clean, E2E full pass.
+- NEXT: damage affects gameplay (dents → drag/grip penalty beyond condition), mirage HiZ/impostors, damage particles (glass/plastic), biome river beds with water, Tauri.
