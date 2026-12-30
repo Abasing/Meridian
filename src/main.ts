@@ -32,7 +32,7 @@ import { startContract, tickContract, contractPayout, contractObjective, type Co
 import { buildGateCourse, tickGateCourse, gateScore, makeLandingChallenge, scoreLanding, type GateCourse, type LandingChallenge } from './sim/flight';
 import { SaveManager } from './sim/save';
 import { CloudLayer } from './render/clouds';
-import { TrafficSystem, parkedCars } from './sim/traffic';
+import { TrafficSystem, parkedCars, pedestrians } from './sim/traffic';
 import { TrafficRenderer } from './render/trafficMeshes';
 import { DriftSession, grade, evaluateDriftEvent, type DriftEventDef } from './sim/drift';
 import { CharacterRig } from './game/character';
@@ -176,10 +176,11 @@ class Game {
     new RoadRenderer(this.worldModel, this.rc.scene).buildAll();
     this.props = new PropsWorld(this.worldModel, this.rc.scene);
     this.props.build();
-    // ambient traffic (kinematic scenery around the player) + parked cars
+    // ambient traffic (kinematic scenery around the player) + parked cars + people
     this.traffic = new TrafficSystem(this.worldModel);
     this.trafficView = new TrafficRenderer(this.rc.scene);
     for (const p of parkedCars(this.worldModel)) this.parked.push(p);
+    this.trafficView.placePedestrians(pedestrians(this.worldModel), (x, z) => this.worldModel.terrainHeight(x, z));
     this.weatherFx = new WeatherFx(this.rc.scene, this.rc.scene.fog as THREE.Fog);
     this.water = new WaterRenderer(this.rc.scene, 0, 612);
     // persistent snow over the Cinderpeak region (physics grip + visual tracks)
@@ -327,6 +328,10 @@ class Game {
       onToggleBenchmark: () => {
         this.bench.toggle();
         this.ui.renderSettings(this.quality);
+      },
+      onWatchReplay: () => {
+        this.resume();
+        this.toggleReplay();
       },
     });
   }

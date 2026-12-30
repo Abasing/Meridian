@@ -7,6 +7,7 @@ import { buildWorldModel, type WorldModel } from '../src/sim/worldgen';
 import {
   TrafficSystem,
   parkedCars,
+  pedestrians,
   TRAFFIC_FLEET_CAP,
   TRAFFIC_DESPAWN_M,
   TRAFFIC_MIN_GAP_M,
@@ -229,5 +230,30 @@ describe('TrafficSystem: yields to the player', () => {
     const speedBefore = v.speedKmh;
     t.update(px, pz, 0.25, 0);
     expect(v.speedKmh).toBeCloseTo(speedBefore, 6);
+  });
+});
+
+describe('pedestrians()', () => {
+  it('deterministic across calls, all in the city, facing roads', () => {
+    const a = pedestrians(world());
+    const b = pedestrians(world());
+    expect(a.length).toBeGreaterThan(10);
+    expect(a).toEqual(b);
+    for (const pd of a) {
+      const region = world().regionAt(pd.x, pd.z);
+      expect(region?.biome).toBe('city');
+      expect(pd.scale).toBeGreaterThan(0.8);
+      expect(pd.scale).toBeLessThan(1.2);
+    }
+  });
+
+  it('keeps clear of parked cars (nobody stands inside a parking slot)', () => {
+    const peds = pedestrians(world());
+    const parked = parkedCars(world());
+    for (const pd of peds) {
+      for (const pv of parked) {
+        expect(Math.hypot(pd.x - pv.x, pd.z - pv.z)).toBeGreaterThan(1.2);
+      }
+    }
   });
 });

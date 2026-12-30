@@ -87,6 +87,15 @@ export interface ParkedVehicle {
   colorIdx: number;
 }
 
+export interface Pedestrian {
+  x: number;
+  z: number;
+  /** facing: roughly toward the road */
+  headingRad: number;
+  colorIdx: number;
+  scale: number;
+}
+
 export interface TrafficSystemOptions {
   /** Fleet cap (default TRAFFIC_FLEET_CAP). */
   cap?: number;
@@ -494,6 +503,53 @@ export function parkedCars(world: WorldModel): ParkedVehicle[] {
         colorIdx: rng.rangeInt(0, TRAFFIC_COLOR_COUNT - 1),
       });
       s += step + rng.range(0, 20);
+    }
+  }
+  return out;
+}
+
+export const PED_SPACING_M = 26;      // base spacing between pedestrians
+export const PED_EDGE_MARGIN_M = 2.6; // beyond the road edge (walkway zone)
+export const PED_CAP = 90;
+
+/**
+ * Deterministic sidewalk population: walkers standing along the edges of
+ * city roads, facing traffic. Pure — same world, same people.
+ */
+export function pedestrians(world: WorldModel): Pedestrian[] {
+  const out: Pedestrian[] = [];
+  const P = new Vec2(), T = new Vec2();
+  for (const road of world.roads.values()) {
+    if (road.def.closed || road.def.surface !== SurfaceType.DryAsphalt) continue;
+    let inCity = true;
+    for (const [cx, cz] of road.def.ctrl) {
+      const region = world.regionAt(cx, cz);
+      if (!region || region.biome !== 'city') { inCity = false; break; }
+    }
+    if (!inCity) continue;
+    const rng = new Rng(hash64('ped:' + road.def.id));
+    const sp = road.spline;
+    const L = sp.length;
+    const offset = road.def.width * 0.5 + PED_EDGE_MARGIN_M;
+    const step = PED_SPACING_M + rng.range(0, 14);
+    let s = rng.range(4, step);
+    while (s < L - 6 && out.length < PED_CAP) {
+      sp.pointAt(s, P);
+      sp.tangentAt(s, T);
+      // alternate sides; face the road (perpendicular to the tangent)
+      const side = rng.chance(0.5) ? 1 : -1;
+      const px = P.x + T.y * offset * side;
+      const pz = P.y - T.x * offset * side;
+      // face the road center: opposite the side offset direction
+      const faceX = P.x - px, faceZ = P.y - pz;
+      out.push({
+        x: px,
+        z: pz,
+        headingRad: Math.atan2(faceZ, faceX) + rng.range(-0.5, 0.5),
+        colorIdx: rng.rangeInt(0, TRAFFIC_COLOR_COUNT - 1),
+        scale: rng.range(0.92, 1.1),
+      });
+      s += step + rng.range(0, 10);
     }
   }
   return out;

@@ -24,6 +24,7 @@ export class TrafficRenderer {
   private up = new THREE.Vector3(0, 1, 0);
   private p = new THREE.Vector3();
   private s = new THREE.Vector3(1, 1, 1);
+  private pedMesh: THREE.InstancedMesh | null = null;
 
   constructor(scene: THREE.Scene) {
     for (const [kind, sh] of Object.entries(SHAPES)) {
@@ -59,7 +60,7 @@ export class TrafficRenderer {
     scene.add(this.group);
   }
 
-  private static merge(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  static merge(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry {
     // minimal non-indexed merge (no three-utils dependency)
     let total = 0;
     for (const g of geoms) { g.toNonIndexed(); total += g.getAttribute('position').count; }
@@ -121,6 +122,66 @@ export class TrafficRenderer {
       inst.geometry.dispose();
       (inst.material as THREE.Material).dispose();
     }
+    if (this.pedMesh) {
+      this.pedMesh.geometry.dispose();
+      (this.pedMesh.material as THREE.Material).dispose();
+    }
     this.group.removeFromParent();
   }
+
+  /**
+   * Place the static sidewalk population once (deterministic layout from
+   * sim/traffic.pedestrians). Static poses — an honest limitation until
+   * walk-cycle instancing lands.
+   */
+  placePedestrians(
+    peds: readonly { x: number; z: number; headingRad: number; colorIdx: number; scale: number }[],
+    heightAt: (x: number, z: number) => number,
+  ): void {
+    if (this.pedMesh) {
+      this.group.remove(this.pedMesh);
+      this.pedMesh.geometry.dispose();
+      (this.pedMesh.material as THREE.Material).dispose();
+      this.pedMesh = null;
+    }
+    if (!peds.length) return;
+    const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.05 });
+    const inst = new THREE.InstancedMesh(buildPedestrianGeometry(), mat, peds.length);
+    inst.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(peds.length * 3), 3);
+    inst.castShadow = true;
+    inst.frustumCulled = false;
+    const PED_COLORS = [0x3d4048, 0x5c4a3a, 0x2f4a5c, 0x54325a, 0x5c5c3a, 0x8a5c48, 0x36485e, 0x4a3d50];
+    for (let i = 0; i < peds.length; i++) {
+      const pd = peds[i];
+      this.q.setFromAxisAngle(this.up, -pd.headingRad);
+      this.p.set(pd.x, heightAt(pd.x, pd.z), pd.z);
+      this.s.set(pd.scale, pd.scale, pd.scale);
+      this.m.compose(this.p, this.q, this.s);
+      inst.setMatrixAt(i, this.m);
+      this.color.setHex(PED_COLORS[pd.colorIdx % PED_COLORS.length]);
+      inst.setColorAt(i, this.color);
+    }
+    this.s.set(1, 1, 1);
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    this.pedMesh = inst;
+    this.group.add(inst);
+  }
+}
+
+// module-level pedestrian geometry (built once, shared)
+function buildPedestrianGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const mk = (w: number, h: number, d: number, x: number, y: number, z: number) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    g.translate(x, y, z);
+    parts.push(g);
+  };
+  mk(0.34, 0.52, 0.2, 0, 1.06, 0);   // torso
+  mk(0.2, 0.22, 0.2, 0, 1.5, 0);     // head
+  mk(0.12, 0.55, 0.13, -0.1, 0.36, 0); // left leg
+  mk(0.12, 0.55, 0.13, 0.1, 0.36, 0);  // right leg
+  mk(0.1, 0.42, 0.11, -0.24, 1.1, 0);  // left arm
+  mk(0.1, 0.42, 0.11, 0.24, 1.1, 0);   // right arm
+  return TrafficRenderer.merge(parts);
 }

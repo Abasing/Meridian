@@ -31,6 +31,7 @@ export interface UICallbacks {
   onSetQualityField(field: string, delta: number): void;
   onToggleBenchmark(): void;
   onOpenSettings(): void;
+  onWatchReplay(): void;
 }
 
 const PANEL_CSS = `
@@ -468,6 +469,7 @@ export class UI {
     this.row(p, `<div class="t">Rewards</div><div class="ui-money">+₡${data.credits.toLocaleString()} · +${data.xp} XP · +${data.rep} rep</div>`);
     if (data.newRecord) this.row(p, `<div class="t" style="color:#e0a13a">New personal record!</div><div></div>`);
     const r = this.row(p, `<div></div>`);
+    this.btn(r, 'Watch replay', () => this.cb.onWatchReplay());
     this.btn(r, 'Continue', () => this.cb.onResume());
   }
 }
