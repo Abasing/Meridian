@@ -166,3 +166,13 @@ Newest first. Keep concise. Push with code.
   session-13/14 runs are queued/backing up; all local verification green.
 - 139/139 tests, tsc clean, build clean.
 - NEXT: river flow animation on the ribbon, mirage HiZ/impostors, Tauri.
+
+## CI note (2026-12-31, end of session 14)
+
+GitHub Actions runner pool saturated for 2h+ — runs for sessions 13-14
+(commits fa90a34..5b80d28, tags v0.8.0/v0.9.0) are QUEUED, not run. All
+changes were verified locally before push (139/139 tests, tsc, build, E2E).
+Concurrency groups + manual cancellation of the stale backlog leave only the
+latest commit (5b80d28) queued. When runners free up, those runs will
+complete and the v0.8.0/v0.9.0 release zips will appear. If they don't:
+re-run via Actions UI or `gh run rerun`. No code action needed.
