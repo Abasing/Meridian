@@ -63,3 +63,18 @@ describe('surface grip model', () => {
     expect(clean.tracksMade).toBe(false);
   });
 });
+
+describe('water immersion', () => {
+  it('immersed surfaces drag hard, lose grip, and buoy the car', () => {
+    const st = makeSurfaceState(SurfaceType.Gravel);
+    st.waterImmersion = 0.8;
+    const r = evaluateSurface(st, TireCompound.Street, 1300);
+    expect(r.waterDrag).toBeGreaterThan(2000); // N per 1000 kg — strong
+    expect(r.buoyancy).toBeCloseTo(0.44, 2);
+    const dry = makeSurfaceState(SurfaceType.Gravel);
+    const rd = evaluateSurface(dry, TireCompound.Street, 1300);
+    expect(r.grip).toBeLessThan(rd.grip * 0.6); // tires mostly off the ground
+    expect(rd.waterDrag).toBe(0);
+    expect(rd.buoyancy).toBe(0);
+  });
+});

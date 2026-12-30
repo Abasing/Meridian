@@ -85,3 +85,33 @@ describe('Vantara world generation', () => {
     expect(Math.abs(hCenter - hEnd)).toBeLessThan(6);
   });
 });
+
+describe('frozen upper river', () => {
+  it('the mountain gorge river is ice; the lowland river is not', () => {
+    const w = buildWorldModel();
+    // find a gorge river point with waterY > 540 away from roads
+    let gorgeIce: boolean | null = null;
+    for (let s = 0; s <= w.river.length; s += 12) {
+      const p = w.river.pointAt(s);
+      const ri = w.riverInfo(p.x, p.y);
+      const near = w.nearestRoad(p.x, p.y);
+      if (ri && ri.waterY > 550 && near && near.dist > 60) {
+        gorgeIce = w.surfaceAt(p.x, p.y, ri.waterY - 0.5) === SurfaceType.Ice;
+        break;
+      }
+    }
+    expect(gorgeIce).toBe(true);
+    // a lowland river point (waterY < 100) must NOT be ice
+    let lowlandIce = false;
+    for (let s = 0; s <= w.river.length; s += 12) {
+      const p = w.river.pointAt(s);
+      const ri = w.riverInfo(p.x, p.y);
+      const near = w.nearestRoad(p.x, p.y);
+      if (ri && ri.waterY < 60 && ri.waterY > 5 && near && near.dist > 60) {
+        lowlandIce = w.surfaceAt(p.x, p.y, ri.waterY - 0.5) === SurfaceType.Ice;
+        break;
+      }
+    }
+    expect(lowlandIce).toBe(false);
+  });
+});

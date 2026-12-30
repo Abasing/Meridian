@@ -678,6 +678,9 @@ export class WorldModel {
   surfaceAt(x: number, z: number, h: number): SurfaceType {
     const near = this.nearestRoad(x, z);
     if (near && near.dist < near.road.def.width * 0.5) return near.road.def.surface;
+    // frozen mountain river: the upper gorge is ice (drivable), lower reaches flow
+    const ri = this.riverInfo(x, z);
+    if (ri && ri.dist < 8 && ri.waterY > 540) return SurfaceType.Ice;
     // frozen lake Vetrost: ICE (drivable, brutal grip)
     if (Math.hypot(x - (-400), z - 3380) < 420 && h > VETROST_SURFACE - 3 && h < VETROST_SURFACE + 4) {
       return SurfaceType.Ice;

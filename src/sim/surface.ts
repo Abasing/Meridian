@@ -55,10 +55,12 @@ export interface SurfaceState {
   freshFraction: number;
   /** air/ground temperature (°C). */
   temperatureC: number;
+  /** 0..1 — how deep the vehicle sits in liquid water (rivers). */
+  waterImmersion?: number;
 }
 
 export function makeSurfaceState(base: SurfaceType = SurfaceType.DryAsphalt): SurfaceState {
-  return { base, wetness: 0, snowDepthM: 0, freshFraction: 1, temperatureC: 15 };
+  return { base, wetness: 0, snowDepthM: 0, freshFraction: 1, temperatureC: 15, waterImmersion: 0 };
 }
 
 export interface SurfaceResult {
@@ -69,6 +71,10 @@ export interface SurfaceResult {
   bumpiness: number;
   /** extra longitudinal drag from pushing snow/sand/mud (N per 1000 kg). */
   plowResistance: number;
+  /** hydrodynamic drag when immersed (N per 1000 kg) + buoyancy fraction. */
+  waterDrag: number;
+  /** 0..1 buoyant support while in water. */
+  buoyancy: number;
   /** true if the tire would leave persistent deformation (tracks). */
   tracksMade: boolean;
 }
@@ -105,11 +111,14 @@ export function evaluateSurface(st: SurfaceState, compound: TireCompound, vehicl
   // Low temperature hardens street tires slightly (all compounds affected mildly).
   base *= lerpSafe(0.90, 1.0, clamp01((st.temperatureC + 10) / 30));
 
+  const immersion = clamp01(st.waterImmersion ?? 0);
   const r: SurfaceResult = {
-    grip: base,
+    grip: base * (1 - immersion * 0.55), // tires lose contact in water
     rollingResistance: lerpSafe(ROLL_RES[s], 0.10, snowCover * 0.6),
     bumpiness: lerpSafe(BUMPY[s], 0.30, snowCover * 0.5),
     plowResistance: 0,
+    waterDrag: immersion > 0 ? 850 + 2400 * immersion : 0,
+    buoyancy: immersion * 0.55,
     tracksMade: false,
   };
 

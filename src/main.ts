@@ -1018,6 +1018,11 @@ class Game {
         const st = makeSurfaceState(this.worldModel.surfaceAt(cp.x, cp.z, h));
         st.wetness = this.weather.wetness;
         st.temperatureC = this.weather.params.temperatureC;
+        // river immersion: hydrodynamic drag + buoyancy (see vehicle step)
+        const riW = this.worldModel.riverInfo(cp.x, cp.z);
+        if (riW && riW.dist < 7 && cp.y < riW.waterY + 0.3) {
+          st.waterImmersion = Math.max(0, Math.min(1, (riW.waterY - (cp.y - 0.3)) / 1.2));
+        }
         // snow field feeds grip: depth + fresh fraction under the car
         const snowSample = this.snowField.sample(cp.x, cp.z);
         if (snowSample.depth > 0.005 && st.base !== SurfaceType.Concrete) {

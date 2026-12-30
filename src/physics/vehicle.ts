@@ -240,6 +240,20 @@ export class VehicleEntity {
       body.applyImpulse({ x: -fwd.x * plow, y: 0, z: -fwd.z * plow }, true);
     }
 
+    // --- water immersion (rivers): hydrodynamic drag + buoyancy.
+    // The car floats low, drags hard, and slides with almost no grip.
+    if (surf.waterDrag > 0) {
+      const d = surf.waterDrag * (spec.massKg / 1000) * dt;
+      const sp = Math.hypot(v.x, v.z);
+      if (sp > 0.05) {
+        body.applyImpulse({ x: (-v.x / sp) * d, y: 0, z: (-v.z / sp) * d }, true);
+      }
+      const buoy = surf.buoyancy * spec.massKg * 9.8 * dt;
+      body.applyImpulse({ x: 0, y: buoy, z: 0 }, true);
+      // lateral damping: water kills sliding too
+      body.applyImpulse({ x: -v.x * d * 0.35, y: 0, z: -v.z * d * 0.35 }, true);
+    }
+
     // --- roll damping (icurtis1 pitch/roll spin bleed, adapted): oppose roll
     // RATE — extracts energy instead of the load-difference positive feedback
     // that could pump oscillations during suspension transients.

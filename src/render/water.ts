@@ -116,10 +116,42 @@ export class WaterRenderer {
     geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(verts), 3));
     geom.setIndex(idxs);
     geom.computeVertexNormals();
-    const mesh = new THREE.Mesh(geom, this.oceanMat);
-    mesh.renderOrder = 1;
-    mesh.frustumCulled = false;
-    this.scene.add(mesh);
+    // frozen mountain river (waterY > 540) gets an ice surface; the lower
+    // reaches flow with the ocean shader. Segments classify by their sample;
+    // 2 verts per sample (left/right), 2 triangles per segment.
+    const frozen: number[][] = [];
+    const liquid: number[][] = [];
+    for (let i = 1; i < samples.length; i++) {
+      const k = (i - 1) * 2;
+      const tri = [k, k + 1, k + 2, k + 1, k + 3, k + 2];
+      (samples[i].waterY > 540 ? frozen : liquid).push(tri);
+    }
+    const iceMat = new THREE.MeshStandardMaterial({ color: 0xcfe0ec, roughness: 0.32, metalness: 0.1 });
+    const buildSub = (triList: number[][], mat: THREE.Material) => {
+      if (!triList.length) return;
+      const g = new THREE.BufferGeometry();
+      const pv: number[] = [];
+      const ii: number[] = [];
+      const remap = new Map<number, number>();
+      for (const tri of triList) {
+        for (const vi of tri) {
+          if (!remap.has(vi)) {
+            remap.set(vi, pv.length / 3);
+            pv.push(verts[vi * 3], verts[vi * 3 + 1], verts[vi * 3 + 2]);
+          }
+        }
+        ii.push(remap.get(tri[0])!, remap.get(tri[1])!, remap.get(tri[2])!);
+      }
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pv), 3));
+      g.setIndex(ii);
+      g.computeVertexNormals();
+      const m = new THREE.Mesh(g, mat);
+      m.renderOrder = 1;
+      m.frustumCulled = false;
+      this.scene.add(m);
+    };
+    buildSub(liquid, this.oceanMat);
+    buildSub(frozen, iceMat);
   }
 
   update(dt: number, playerX: number, playerZ: number, sunDir: THREE.Vector3, skyColor: THREE.Color): void {
