@@ -500,6 +500,10 @@ export class CloudLayer {
     this.mesh.position.set(camPos.x, Math.min(camPos.y, 2000), camPos.z);
   }
 
+  /** Shared uniform refs (terrain cloud shadows bind to these). */
+  get coverageUniform(): THREE.IUniform { return this.mat.uniforms.uCoverage; }
+  get windUniform(): THREE.IUniform { return this.mat.uniforms.uWindOffset; }
+
   /** Quality: set march steps; 0 hides the layer. */
   setQuality(steps: number, segments: number): void {
     this.mat.uniforms.uSteps.value = steps;

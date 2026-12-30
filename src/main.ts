@@ -197,6 +197,8 @@ class Game {
     // --- quality: persisted settings -> renderer/clouds/particles/vegetation
     this.quality = loadQuality(await loadQualityFrom(this.saves));
     this.clouds = new CloudLayer(this.rc.scene, { steps: this.quality.cloudSteps, segments: 48 }, this.rc.renderer);
+    // terrain shares the cloud uniforms -> moving cloud shadows align with the sky
+    this.terrain.enableCloudShadows(this.clouds.coverageUniform, this.clouds.windUniform);
     applyQuality(this.quality, {
       rc: this.rc,
       clouds: this.clouds,
@@ -878,8 +880,8 @@ class Game {
       this.lastPerf = performance.now();
       return;
     }
-    if (this.mode !== 'drive' || this.replay.count < 2) {
-      this.flashToast('Not enough driving recorded yet — drive a little first.');
+    if (this.mode === 'foot' || this.replay.count < 2) {
+      this.flashToast('Not enough flying/driving recorded yet.');
       return;
     }
     this.replayPlayer = new ReplayPlayer(this.replay.snapshot());
@@ -970,6 +972,17 @@ class Game {
         wind: { speedMs: this.aircraft.telemetry.airspeedKmh / 3.6, weatherWindMs: this.weather.params.windSpeed },
       });
       this.aircraftPropAngle += (this.aircraft.cfg.jet ? 30 : 40 + this.aircraftThrottle * 120) * frameDt;
+      // replay ring buffer works in the air too
+      this.profile.playtimeS += frameDt;
+      {
+        const aq = this.aircraft.body.rotation();
+        const ap2 = this.aircraft.position;
+        this.replay.record({
+          tMs: Math.round(this.profile.playtimeS * 1000),
+          x: ap2.x, y: ap2.y, z: ap2.z,
+          qx: aq.x, qy: aq.y, qz: aq.z, qw: aq.w,
+        });
+      }
     } else if (!paused && this.mode === 'drive') {
       this.accumulator += frameDt;
       let steps = 0;
@@ -1155,24 +1168,32 @@ class Game {
       const agents = this.traffic.active();
       this.trafficCount = agents.length;
       this.trafficView.update(agents, (x, z) => this.worldModel.terrainHeight(x, z), this.parked);
+      this.trafficView.setIdleTime(this.profile.playtimeS);
     }
 
     // render
     if (this.replayActive && this.replayPlayer) {
       // playback: pose from the recorder, slow cinematic orbit camera
       const { pose, progress, done } = this.replayPlayer.update(frameDt * 1000);
-      this.view.applyPose(pose.x, pose.y, pose.z, pose.qx, pose.qy, pose.qz, pose.qw);
+      const airborneReplay = this.mode === 'fly' && this.aircraftView;
+      if (airborneReplay && this.aircraftView) {
+        this.aircraftView.update(pose.x, pose.y, pose.z, pose.qx, pose.qy, pose.qz, pose.qw, this.aircraftPropAngle, 1);
+      } else {
+        this.view.applyPose(pose.x, pose.y, pose.z, pose.qx, pose.qy, pose.qz, pose.qw);
+      }
       if (this.replayHud) {
         this.replayHud.textContent = `REPLAY ${Math.round(progress * 100)}% · T / ESC exit`;
       }
       this.replayOrbitAngle += frameDt * 0.22;
       const rp = pose;
+      const dist = airborneReplay ? 17 : 11;
+      const height = airborneReplay ? 5.5 : 4.2;
       this.rc.camera.position.set(
-        rp.x + Math.cos(this.replayOrbitAngle) * 11,
-        rp.y + 4.2,
-        rp.z - Math.sin(this.replayOrbitAngle) * 11,
+        rp.x + Math.cos(this.replayOrbitAngle) * dist,
+        rp.y + height,
+        rp.z - Math.sin(this.replayOrbitAngle) * dist,
       );
-      this.rc.camera.lookAt(rp.x, rp.y + 0.8, rp.z);
+      this.rc.camera.lookAt(rp.x, rp.y + (airborneReplay ? 0.3 : 0.8), rp.z);
       if (done) this.toggleReplay();
     } else if (this.photoMode) {
       // frozen world, orbiting cinematic camera around the car

@@ -61,6 +61,44 @@ export class TerrainStreamer {
     this.material.flatShading = false;
   }
 
+  /**
+   * Project moving cloud shadows onto the terrain. Shares the CloudLayer's
+   * uniform OBJECTS (coverage + wind offset), so the shadows track the actual
+   * visible clouds — same field math (2-octave coverage fbm at 0.004 scale),
+   * evaluated per fragment at world xz.
+   */
+  enableCloudShadows(coverageU: THREE.IUniform, windU: THREE.IUniform): void {
+    const mat = this.material;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uCloudCoverage = coverageU;
+      shader.uniforms.uCloudWind = windU;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vMeridianWPos;')
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvMeridianWPos = (modelMatrix * vec4(position, 1.0)).xyz;',
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+varying vec3 vMeridianWPos;
+uniform float uCloudCoverage;
+uniform vec2 uCloudWind;
+float mrdHash(vec3 p) { p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3)); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float mrdNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mrdHash(vec3(i, 7.0)), mrdHash(vec3(i + vec2(1.0, 0.0), 7.0)), f.x),
+             mix(mrdHash(vec3(i + vec2(0.0, 1.0), 7.0)), mrdHash(vec3(i + vec2(1.0, 1.0), 7.0)), f.x), f.y);
+}`)
+        .replace('#include <map_fragment>', `#include <map_fragment>
+vec2 mrdQ = (vMeridianWPos.xz + uCloudWind) * 0.004;
+float mrdC = mrdNoise(mrdQ) * 0.68 + mrdNoise(mrdQ * 2.13 + 31.7) * 0.32;
+float mrdShadow = smoothstep(1.0 - uCloudCoverage * 1.25, 1.15 - uCloudCoverage * 0.9, mrdC);
+diffuseColor.rgb *= 1.0 - mrdShadow * 0.42;`);
+    };
+    mat.customProgramCacheKey = () => 'meridian-terrain-cloudshadow';
+  }
+
   /** Per-frame update: build/unload chunks around the player. */
   /** Resident chunk count (benchmark HUD). */
   chunkCount(): number {

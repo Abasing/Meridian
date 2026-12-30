@@ -25,6 +25,7 @@ export class TrafficRenderer {
   private p = new THREE.Vector3();
   private s = new THREE.Vector3(1, 1, 1);
   private pedMesh: THREE.InstancedMesh | null = null;
+  private idleUniform: { value: number } | null = null;
 
   constructor(scene: THREE.Scene) {
     for (const [kind, sh] of Object.entries(SHAPES)) {
@@ -146,13 +147,29 @@ export class TrafficRenderer {
     }
     if (!peds.length) return;
     const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.05 });
+    // idle sway: per-instance phase, upper body drifts, legs planted
+    const idle = { value: 0 };
+    this.idleUniform = idle;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uIdleTime = idle;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aPhase;\nuniform float uIdleTime;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+float mrdUp = smoothstep(0.7, 1.55, position.y);
+transformed.x += (sin(uIdleTime * 1.1 + aPhase) * 0.5 + sin(uIdleTime * 0.73 + aPhase * 1.31) * 0.5) * 0.024 * mrdUp;
+transformed.z += cos(uIdleTime * 0.87 + aPhase * 0.81) * 0.014 * mrdUp;
+transformed.y += sin(uIdleTime * 1.7 + aPhase) * 0.008 * mrdUp;`);
+    };
+    mat.customProgramCacheKey = () => 'meridian-ped-idle';
     const inst = new THREE.InstancedMesh(buildPedestrianGeometry(), mat, peds.length);
     inst.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(peds.length * 3), 3);
     inst.castShadow = true;
     inst.frustumCulled = false;
+    const phases = new Float32Array(peds.length);
     const PED_COLORS = [0x3d4048, 0x5c4a3a, 0x2f4a5c, 0x54325a, 0x5c5c3a, 0x8a5c48, 0x36485e, 0x4a3d50];
     for (let i = 0; i < peds.length; i++) {
       const pd = peds[i];
+      phases[i] = (pd.x * 0.37 + pd.z * 0.61) % (Math.PI * 2); // deterministic phase
       this.q.setFromAxisAngle(this.up, -pd.headingRad);
       this.p.set(pd.x, heightAt(pd.x, pd.z), pd.z);
       this.s.set(pd.scale, pd.scale, pd.scale);
@@ -164,8 +181,14 @@ export class TrafficRenderer {
     this.s.set(1, 1, 1);
     inst.instanceMatrix.needsUpdate = true;
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.geometry.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phases, 1));
     this.pedMesh = inst;
     this.group.add(inst);
+  }
+
+  /** Advance the pedestrian idle clock (call per frame with sim seconds). */
+  setIdleTime(tS: number): void {
+    if (this.idleUniform) this.idleUniform.value = tS;
   }
 }
 
