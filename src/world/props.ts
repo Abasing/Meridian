@@ -8,6 +8,71 @@ import * as THREE from 'three';
 import { WorldModel, DISCOVERIES, AIRFIELDS, SEA_LEVEL } from '../sim/worldgen';
 import { Rng } from '../sim/math';
 
+/** Baked tree impostor texture (deterministic silhouette + canopy shading). */
+function makeTreeImpostorTexture(): THREE.CanvasTexture {
+  const W = 128, H = 128;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#5a4430';
+  ctx.beginPath();
+  ctx.moveTo(W / 2 - 3, H);
+  ctx.lineTo(W / 2 - 5, H * 0.55);
+  ctx.lineTo(W / 2 + 5, H * 0.55);
+  ctx.lineTo(W / 2 + 3, H);
+  ctx.closePath();
+  ctx.fill();
+  const layers = [
+    { y: H * 0.30, r: 26, col: '#3f7a36' },
+    { y: H * 0.24, r: 21, col: '#488a3d' },
+    { y: H * 0.18, r: 15, col: '#54994a' },
+  ];
+  const rng = new Rng(0x1ce7f00d);
+  for (const l of layers) {
+    ctx.fillStyle = l.col;
+    ctx.beginPath();
+    ctx.arc(W / 2 + rng.range(-2, 2), l.y, l.r, 0, Math.PI * 2);
+    ctx.fill();
+    for (let i = 0; i < 40; i++) {
+      ctx.fillStyle = `rgba(${20 + rng.rangeInt(0, 30)},${90 + rng.rangeInt(0, 50)},30,0.35)`;
+      ctx.fillRect(W / 2 + rng.range(-l.r, l.r), l.y + rng.range(-l.r, l.r), 2, 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Merge two geometries without extra deps (position/normal/uv only). */
+function mergeGeomsStatic(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  let vCount = 0, iCount = 0;
+  for (const g of geoms) { vCount += g.getAttribute('position').count; iCount += g.getIndex()!.count; }
+  const pos = new Float32Array(vCount * 3);
+  const norm = new Float32Array(vCount * 3);
+  const uv = new Float32Array(vCount * 2);
+  const idx = new Uint32Array(iCount);
+  let vo = 0, io = 0;
+  for (const g of geoms) {
+    const p = g.getAttribute('position') as THREE.BufferAttribute;
+    const n = g.getAttribute('normal') as THREE.BufferAttribute;
+    const u = g.getAttribute('uv') as THREE.BufferAttribute;
+    pos.set(p.array as Float32Array, vo * 3);
+    norm.set(n.array as Float32Array, vo * 3);
+    uv.set(u.array as Float32Array, vo * 2);
+    const gi = g.getIndex()!;
+    for (let i = 0; i < gi.count; i++) idx[io + i] = gi.getX(i) + vo;
+    vo += p.count; io += gi.count;
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+  out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  out.computeBoundingSphere();
+  return out;
+}
+
 const CITY_RADIUS = 1150;
 
 interface Placement { x: number; y: number; z: number; scale: number; rot: number; color?: number }
@@ -133,31 +198,84 @@ export class PropsWorld {
     this.scene.add(this.group);
   }
 
+  private treePlacements: Placement[] = [];
+  private iCanopy: THREE.InstancedMesh | null = null;
+  private iTrunk: THREE.InstancedMesh | null = null;
+  private iImpostor: THREE.InstancedMesh | null = null;
+  private treeLodLastPos: { x: number; z: number } | null = null;
+
   private instancedTrees(trees: Placement[]): void {
     if (!trees.length) return;
-    // canopy: cone; trunk: cylinder — merged into one geometry per tree via two instanced meshes
+    this.treePlacements = trees;
+    // real geometry: canopy cone + trunk cylinder (near field)
     const canopy = new THREE.ConeGeometry(2.2, 5.5, 7);
     const trunk = new THREE.CylinderGeometry(0.35, 0.5, 2.6, 6);
     const canopyMat = new THREE.MeshStandardMaterial({ color: 0x2e5c2a, roughness: 0.95 });
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5a4430, roughness: 0.9 });
-    const iCanopy = new THREE.InstancedMesh(canopy, canopyMat, trees.length);
-    const iTrunk = new THREE.InstancedMesh(trunk, trunkMat, trees.length);
-    iCanopy.castShadow = true;
+    this.iCanopy = new THREE.InstancedMesh(canopy, canopyMat, trees.length);
+    this.iTrunk = new THREE.InstancedMesh(trunk, trunkMat, trees.length);
+    this.iCanopy.castShadow = true;
+    // impostor: crossed alpha-tested quads with a baked tree texture (far field)
+    const quadA = new THREE.PlaneGeometry(4.4, 7.4);
+    quadA.translate(0, 3.7, 0);
+    const quadB = quadA.clone();
+    quadB.rotateY(Math.PI / 2);
+    const impostorGeom = mergeGeomsStatic([quadA, quadB]);
+    const impostorMat = new THREE.MeshBasicMaterial({
+      map: makeTreeImpostorTexture(),
+      transparent: false,
+      alphaTest: 0.42,
+      side: THREE.DoubleSide,
+    });
+    this.iImpostor = new THREE.InstancedMesh(impostorGeom, impostorMat, trees.length);
+    this.group.add(this.iCanopy, this.iTrunk, this.iImpostor);
+    // initial LOD bucket at origin (main loop refreshes as the player moves)
+    this.updateTreeLOD(0, 0, true);
+  }
+
+  /**
+   * Near/far tree split: real geometry within `radius`, baked crossed-quad
+   * impostors beyond it. Re-run when the player moves >64 m — copying
+   * instance matrices is far cheaper than rendering 2600 full trees.
+   */
+  updateTreeLOD(playerX: number, playerZ: number, force = false): void {
+    const RADIUS = 640;
+    const last = this.treeLodLastPos;
+    if (!force && last && Math.hypot(playerX - last.x, playerZ - last.z) < 64) return;
+    this.treeLodLastPos = { x: playerX, z: playerZ };
+    if (!this.iCanopy || !this.iTrunk || !this.iImpostor) return;
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const s = new THREE.Vector3();
     const p = new THREE.Vector3();
-    trees.forEach((t, i) => {
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.rot);
-      s.set(t.scale, t.scale, t.scale);
-      p.set(t.x, t.y + 2.6 * t.scale, t.z);
-      m.compose(p, q, s);
-      iTrunk.setMatrixAt(i, m);
-      p.set(t.x, t.y + (2.6 + 2.4) * t.scale, t.z);
-      m.compose(p, q, s);
-      iCanopy.setMatrixAt(i, m);
-    });
-    this.group.add(iCanopy, iTrunk);
+    let near = 0, far = 0;
+    for (const t of this.treePlacements) {
+      const d2 = (t.x - playerX) * (t.x - playerX) + (t.z - playerZ) * (t.z - playerZ);
+      if (d2 < RADIUS * RADIUS) {
+        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.rot);
+        s.set(t.scale, t.scale, t.scale);
+        p.set(t.x, t.y + 2.6 * t.scale, t.z);
+        m.compose(p, q, s);
+        this.iTrunk.setMatrixAt(near, m);
+        p.set(t.x, t.y + (2.6 + 2.4) * t.scale, t.z);
+        m.compose(p, q, s);
+        this.iCanopy.setMatrixAt(near, m);
+        near++;
+      } else {
+        p.set(t.x, t.y, t.z);
+        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t.rot);
+        s.set(t.scale, t.scale, t.scale);
+        m.compose(p, q, s);
+        this.iImpostor.setMatrixAt(far, m);
+        far++;
+      }
+    }
+    this.iCanopy.count = near;
+    this.iTrunk.count = near;
+    this.iImpostor.count = far;
+    this.iCanopy.instanceMatrix.needsUpdate = true;
+    this.iTrunk.instanceMatrix.needsUpdate = true;
+    this.iImpostor.instanceMatrix.needsUpdate = true;
   }
 
   private instancedRocks(rocks: Placement[]): void {

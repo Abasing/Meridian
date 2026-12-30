@@ -1198,6 +1198,7 @@ class Game {
 
     const dayF = Math.max(0, Math.min(1, Math.sin((this.worldTimeH - 6) / 24 * Math.PI * 2) * 1.25));
     this.props.setNight(1 - dayF);
+    this.props.updateTreeLOD(cp2.x, cp2.z);
     const sunDir = (this.rc.skyUniforms.sunPosition.value as THREE.Vector3).clone();
     this.water.update(frameDt, cp2.x, cp2.z, sunDir, (this.rc.scene.fog as THREE.Fog).color);
     const fwd = this.car.forwardVec();
