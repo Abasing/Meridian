@@ -35,6 +35,7 @@ import { CloudLayer } from './render/clouds';
 import { TrafficSystem, parkedCars, pedestrians, WalkingCrowd } from './sim/traffic';
 import { TrafficRenderer } from './render/trafficMeshes';
 import { ImpactFx } from './render/impactFx';
+import { SmokeFx } from './render/smokeFx';
 import { DriftSession, grade, evaluateDriftEvent, type DriftEventDef } from './sim/drift';
 import { CharacterRig } from './game/character';
 import { ReplayRecorder, ReplayPlayer } from './sim/replay';
@@ -114,6 +115,7 @@ class Game {
   private traffic!: TrafficSystem;
   private trafficView!: TrafficRenderer;
   private impactFx!: ImpactFx;
+  private smokeFx!: SmokeFx;
   private prevSpeedMs = 0;
   private crowd!: WalkingCrowd;
   private parked: Array<{ x: number; z: number; headingRad: number; kind: string; colorIdx: number }> = [];
@@ -185,6 +187,7 @@ class Game {
     this.traffic = new TrafficSystem(this.worldModel);
     this.trafficView = new TrafficRenderer(this.rc.scene);
     this.impactFx = new ImpactFx(this.rc.scene);
+    this.smokeFx = new SmokeFx(this.rc.scene);
     for (const p of parkedCars(this.worldModel)) this.parked.push(p);
     this.crowd = new WalkingCrowd(this.worldModel, pedestrians(this.worldModel));
     this.weatherFx = new WeatherFx(this.rc.scene, this.rc.scene.fog as THREE.Fog);
@@ -1055,6 +1058,17 @@ class Game {
         this.syncBodyDamage();
       }
       this.prevSpeedMs = nowMs;
+
+      // engine smoke scales with engine damage
+      const veh0 = this.profile.vehicles[this.profile.activeVehicle];
+      const engDamage = 1 - veh0.condition.engine;
+      if (engDamage > 0.45) {
+        const f2 = this.car.forwardVec();
+        const c2 = this.car.position;
+        this.smokeFx.setEmitter(c2.x + f2.x * 1.0, c2.y, c2.z + f2.z * 1.0, (engDamage - 0.45) / 0.55, engDamage);
+      } else {
+        this.smokeFx.setEmitter(0, 0, 0, 0, 0);
+      }
     } else if (!paused && this.mode === 'foot' && this.foot) {
       // on foot: character walks, car stays parked in the world
       const dist = this.foot.step(frameDt, {
@@ -1208,6 +1222,7 @@ class Game {
       if (!paused) this.crowd.update(frameDt, playerPos.x, playerPos.z);
       this.trafficView.syncPedestrians(this.crowd.walkers, (x, z) => this.worldModel.terrainHeight(x, z));
       this.impactFx.update(paused ? 0 : frameDt);
+      this.smokeFx.update(paused ? 0 : frameDt, this.weather.params.windSpeed * Math.cos(this.weather.params.windDirRad) * 0.2 + 0.5, this.weather.params.windSpeed * Math.sin(this.weather.params.windDirRad) * 0.2 + 0.3);
     }
 
     // render
@@ -1401,7 +1416,9 @@ class Game {
       el('boost').textContent = t.boost > 0.05 ? `+${t.boost.toFixed(2)} bar boost` : '—';
     }
     const region = this.worldModel.regionAt(pos.x, pos.z);
-    el('surface').textContent = region ? region.name : 'Vantara';
+    const vehNow = this.profile.vehicles[this.profile.activeVehicle];
+    const damaged = vehNow && (vehNow.condition.body < 0.6 || vehNow.condition.engine < 0.6);
+    el('surface').textContent = (region ? region.name : 'Vantara') + (damaged && this.mode === 'drive' ? ' · ⚠ DAMAGE — top speed reduced' : '');
     el('fps').textContent = `${Math.round(this.fps)} fps · ₡${this.profile.credits.toLocaleString()} · ESC menu`;
 
     // drift HUD (drive mode only, shows while a chain is alive or banking)
