@@ -126,3 +126,15 @@ Newest first. Keep concise. Push with code.
 - **v0.6.0 tagged** → release shipped; Pages redeploys.
 - 134/134 tests, tsc clean, build clean, E2E full pass.
 - NEXT: mirage HiZ/impostors, river beds + water, damage smoke at high damage, Tauri.
+
+## 2026-12-30 — Session 12 (damage smoke + HUD warning)
+
+- **Engine damage smoke**: SmokeFx pool (90 soft puffs, wind-drifted, expand +
+  lighten as they disperse), emission rate and darkness scale with engine
+  damage beyond 45%; verified live at steady state (19 concurrent = rate ×
+  lifetime exactly).
+- **HUD damage warning**: '⚠ DAMAGE — top speed reduced' on the region line
+  when body/engine < 60% — teaches the damage-drag mechanic from session 11.
+- **v0.7.0 tagged** → release shipped; Pages redeploys.
+- 134/134 tests, tsc clean, build clean.
+- NEXT: mirage HiZ/impostors, river beds + water, Tauri (Rust), replay bar.
