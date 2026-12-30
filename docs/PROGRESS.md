@@ -138,3 +138,17 @@ Newest first. Keep concise. Push with code.
 - **v0.7.0 tagged** → release shipped; Pages redeploys.
 - 134/134 tests, tsc clean, build clean.
 - NEXT: mirage HiZ/impostors, river beds + water, Tauri (Rust), replay bar.
+
+## 2026-12-31 — Session 13 (rivers)
+
+- **River system**: designed spline from the frozen lake through the
+  Cinderpeak foothills to the sea; channel forced to the water line (gorge),
+  banks 26 m blend; water line = smoothed monotonic pre-carve terrain, mouth
+  below sea level; O(1) bucketed riverInfo; roads clamp to waterY+0.8 at
+  crossings (embankment bridges — the probe caught smoothed profiles dipping
+  underwater); 13 m water ribbon on the ocean shader with per-vertex descent;
+  props avoid the channel. Verified live + 3 tests.
+- **v0.8.0 tagged** → release shipped; Pages redeploys.
+- 137/137 tests, E2E full pass.
+- NEXT: mirage HiZ/impostors, river physics (floating/water drag for cars in
+  the channel), frozen river near the lake, Tauri.
