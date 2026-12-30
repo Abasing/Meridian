@@ -272,7 +272,10 @@ class Game {
         }
       },
       onRepairVehicle: (i) => {
-        if (repairVehicle(this.profile, i)) this.renderScreen();
+        if (repairVehicle(this.profile, i)) {
+          this.renderScreen();
+          this.syncBodyDamage();
+        }
       },
       onUpgrade: (vi, key) => {
         if (buyUpgrade(this.profile, vi, key as never)) {
@@ -402,6 +405,7 @@ class Game {
     }
     this.view = createVehicleView(spec, owned.paint);
     this.rc.scene.add(this.view.root);
+    this.syncBodyDamage();
     this.camRig.reset(this.car, this.rc.camera);
     el('vehicle-name').textContent = spec.name;
     this.audio.setEngineProfile(engineAudioParams(spec.engine, spec.engine.peakTorqueNm));
@@ -489,6 +493,13 @@ class Game {
     if (!this.foot) return;
     this.foot.dispose(this.rc.scene);
     this.foot = null;
+  }
+
+  /** Visual dents track body condition (repairs restore exactly). */
+  private syncBodyDamage(): void {
+    const v = this.profile.vehicles[this.profile.activeVehicle];
+    if (!v || !this.view) return;
+    this.view.setBodyDamage(Math.max(0, Math.min(1, 1 - v.condition.body)));
   }
 
   private resetCar(): void {
@@ -1078,6 +1089,7 @@ class Game {
         const harsh = this.worldModel.surfaceAt(this.car.position.x, this.car.position.z, this.worldModel.terrainHeight(this.car.position.x, this.car.position.z)) === SurfaceType.DryAsphalt ? 0.8 : 1.6;
         applyWear(vehicle, this.kmSinceLastWear, harsh);
         this.kmSinceLastWear = 0;
+        this.syncBodyDamage();
       }
 
       this.emitTracks();
@@ -1170,16 +1182,22 @@ class Game {
       const agents = this.traffic.active();
       this.trafficCount = agents.length;
       this.trafficView.update(agents, (x, z) => this.worldModel.terrainHeight(x, z), this.parked);
-      if (!paused) this.crowd.update(frameDt);
+      const playerPos = this.mode === 'foot' && this.foot ? this.foot.position : this.car.position;
+      if (!paused) this.crowd.update(frameDt, playerPos.x, playerPos.z);
       this.trafficView.syncPedestrians(this.crowd.walkers, (x, z) => this.worldModel.terrainHeight(x, z));
     }
 
     // render
     if (this.replayActive && this.replayPlayer) {
       // playback: pose from the recorder, slow cinematic orbit camera,
-      // speed ramp with up/down (0.25x .. 2x) — slow-mo for the good bits
+      // speed ramp with up/down (0.25x .. 2x) — slow-mo for the good bits,
+      // A/D or arrows scrub through the recording
       this.replayRate = Math.max(0.25, Math.min(2, this.replayRate + this.input.photoHeight * frameDt * 0.9));
-      const { pose, progress, done } = this.replayPlayer.update(frameDt * 1000 * this.replayRate);
+      const scrub = this.input.steer;
+      const res = scrub !== 0
+        ? this.replayPlayer.seek(this.replayPlayer.seekMs() + scrub * frameDt * this.replayPlayer.durationMs * 0.06)
+        : this.replayPlayer.update(frameDt * 1000 * this.replayRate);
+      const { pose, progress, done } = res;
       const airborneReplay = this.mode === 'fly' && this.aircraftView;
       if (airborneReplay && this.aircraftView) {
         this.aircraftView.update(pose.x, pose.y, pose.z, pose.qx, pose.qy, pose.qz, pose.qw, this.aircraftPropAngle, 1);
@@ -1187,7 +1205,7 @@ class Game {
         this.view.applyPose(pose.x, pose.y, pose.z, pose.qx, pose.qy, pose.qz, pose.qw);
       }
       if (this.replayHud) {
-        this.replayHud.textContent = `REPLAY ${this.replayRate.toFixed(2)}x · ↑↓ speed · ${Math.round(progress * 100)}% · T / ESC exit`;
+        this.replayHud.textContent = `REPLAY ${this.replayRate.toFixed(2)}x · ↑↓ speed · A/D scrub · ${Math.round(progress * 100)}% · T exit`;
       }
       this.replayOrbitAngle += frameDt * 0.22;
       const rp = pose;

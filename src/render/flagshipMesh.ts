@@ -360,6 +360,7 @@ function buildLodVariant(spec: VehicleSpec, paint: number, level: 0 | 1 | 2): TH
   const hull = new THREE.Mesh(loftHull(-2.15, 2.15, tess[0], hullSampler()), mats.body);
   hull.castShadow = true;
   hull.receiveShadow = false;
+  hull.userData.deformable = true;
   g.add(hull);
 
   const green = new THREE.Mesh(loftHull(-1.35, 0.62, tess[1], greenhouseSampler()), mats.glass);

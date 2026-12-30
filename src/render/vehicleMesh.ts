@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import type { VehicleEntity, VehicleSpec } from '../physics/vehicle';
 import { buildFlagshipLod, buildFlagshipWheel } from './flagshipMesh';
+import { applyDents, dentSitesFor, type Deformable } from './deform';
 
 export interface VehicleView {
   root: THREE.Group;
@@ -15,6 +16,8 @@ export interface VehicleView {
   updateKinematic(x: number, y: number, z: number, headingRad: number): void;
   /** Full-pose placement (replay playback): position + orientation. */
   applyPose(x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number): void;
+  /** Visual damage: 0 = pristine, 1 = fully dented (repairs restore exactly). */
+  setBodyDamage(level: number): void;
   dispose(): void;
 }
 
@@ -33,6 +36,7 @@ function buildChassisMesh(spec: VehicleSpec, paint: number): THREE.Group {
   const body = new THREE.Mesh(new THREE.BoxGeometry(he.x * 2, he.y * 1.15, he.z * 2), paintMat);
   body.position.y = 0;
   body.castShadow = true;
+  body.userData.deformable = true;
   g.add(body);
 
   // lower skirt
@@ -56,6 +60,7 @@ function buildChassisMesh(spec: VehicleSpec, paint: number): THREE.Group {
   const nose = new THREE.Mesh(new THREE.BoxGeometry(he.x * 0.55, he.y * 0.55, he.z * 1.7), paintMat);
   nose.position.set(he.x * 0.85, -he.y * 0.16, 0);
   nose.castShadow = true;
+  nose.userData.deformable = true;
   g.add(nose);
 
   // lights (emissive quads)
@@ -139,7 +144,38 @@ export function createVehicleView(spec: VehicleSpec, paint = 0xc23b22): VehicleV
   const zAxis = new THREE.Vector3(0, 0, 1);
   const yAxis = new THREE.Vector3(0, 1, 0);
 
+  // damage deformation: mark paint meshes, cache originals + seeded dent sites
+  const deformables: Deformable[] = [];
+  const deformMeshes: THREE.Mesh[] = [];
+  const scratch: Float32Array[] = [];
+  let partIdx = 0;
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.isMesh && m.userData.deformable) {
+      const pos = m.geometry.getAttribute('position');
+      deformMeshes.push(m);
+      deformables.push({ orig: (pos.array as Float32Array).slice(), sites: dentSitesFor(spec.id, partIdx++) });
+      scratch.push(new Float32Array(pos.array.length));
+    }
+  });
+  let bodyDamage = -1;
+  const applyDamage = () => {
+    if (bodyDamage < 0) return;
+    for (let i = 0; i < deformMeshes.length; i++) {
+      const posAttr = deformMeshes[i].geometry.getAttribute('position');
+      applyDents(deformables[i].orig, deformables[i].sites, bodyDamage, scratch[i]);
+      (posAttr.array as Float32Array).set(scratch[i]);
+      posAttr.needsUpdate = true;
+      deformMeshes[i].geometry.computeVertexNormals();
+    }
+  };
+
   return {
+    setBodyDamage(level: number) {
+      if (level === bodyDamage || !deformMeshes.length) return;
+      bodyDamage = level;
+      applyDamage();
+    },
     root, wheels,
     update(v: VehicleEntity) {
       const p = v.position;

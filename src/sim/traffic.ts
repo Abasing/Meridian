@@ -106,6 +106,8 @@ export interface Pedestrian {
   speedMs: number;
   /** walk-cycle phase (radians) */
   phase: number;
+  /** lateral dodge from the player (m, signed along road-perpendicular) */
+  dodge: number;
 }
 
 export interface TrafficSystemOptions {
@@ -567,6 +569,7 @@ export function pedestrians(world: WorldModel): Pedestrian[] {
         dir: rng.chance(0.5) ? 1 : -1,
         speedMs: 0.8 + rng.range(0, 0.8),
         phase: rng.range(0, Math.PI * 2),
+        dodge: 0,
       });
       s += step + rng.range(0, 10);
     }
@@ -594,17 +597,48 @@ export class WalkingCrowd {
     this.refreshTransforms();
   }
 
-  update(dt: number): void {
+  private playerX = Infinity;
+  private playerZ = Infinity;
+
+  /**
+   * Advance the crowd. Player-aware: within 14 m walkers stop and face the
+   * vehicle; within 5.5 m they sidestep away (dodge decays once clear).
+   */
+  update(dt: number, playerX?: number, playerZ?: number): void {
+    if (playerX !== undefined && playerZ !== undefined) {
+      this.playerX = playerX;
+      this.playerZ = playerZ;
+    }
     const d = Math.max(0, Math.min(0.5, dt));
     if (d <= 0) return;
     for (const w of this.walkers) {
       const road = this.roadList[w.roadIdx];
       if (!road) continue;
-      const L = road.spline.length;
-      w.s += w.dir * w.speedMs * d;
-      if (w.s >= L - 4) { w.s = L - 4; w.dir = -1; }
-      if (w.s <= 4) { w.s = 4; w.dir = 1; }
-      w.phase = (w.phase + (w.speedMs * d / WALK_STRIDE_M) * Math.PI * 2) % (Math.PI * 2);
+      const dxp = w.x - this.playerX;
+      const dzp = w.z - this.playerZ;
+      const distP = Math.hypot(dxp, dzp);
+      const scared = distP < 14;
+      if (!scared) {
+        const L = road.spline.length;
+        w.s += w.dir * w.speedMs * d;
+        if (w.s >= L - 4) { w.s = L - 4; w.dir = -1; }
+        if (w.s <= 4) { w.s = 4; w.dir = 1; }
+        w.phase = (w.phase + (w.speedMs * d / WALK_STRIDE_M) * Math.PI * 2) % (Math.PI * 2);
+        if (w.dodge !== 0) {
+          const decay = Math.min(Math.abs(w.dodge), d * 1.6);
+          w.dodge -= Math.sign(w.dodge) * decay;
+        }
+      } else if (distP < 5.5 && distP > 0.1) {
+        // sidestep away, along the road-perpendicular that points away
+        const road0 = road;
+        const P = new Vec2(), T = new Vec2();
+        road0.spline.pointAt(w.s, P);
+        road0.spline.tangentAt(w.s, T);
+        const perpX = T.y, perpZ = -T.x;
+        const sideSign = (dxp * perpX + dzp * perpZ) >= 0 ? 1 : -1;
+        const target = Math.max(Math.abs(w.dodge), 2.2);
+        w.dodge += sideSign * Math.min(target - Math.abs(w.dodge), d * 3.2);
+      }
     }
     this.refreshTransforms();
   }
@@ -617,12 +651,18 @@ export class WalkingCrowd {
       const sp = road.spline;
       sp.pointAt(w.s, P);
       sp.tangentAt(w.s, T);
-      const offset = (road.def.width * 0.5 + PED_EDGE_MARGIN_M) * w.side;
+      const offset = (road.def.width * 0.5 + PED_EDGE_MARGIN_M) * w.side + w.dodge;
       w.x = P.x + T.y * offset;
       w.z = P.y - T.x * offset;
-      // face the walking direction (tangent flipped by dir)
-      const fx = T.x * w.dir, fz = T.y * w.dir;
-      w.headingRad = Math.atan2(fz, fx);
+      // facing: toward the player when scared, else the walking direction
+      const dxp = w.x - this.playerX;
+      const dzp = w.z - this.playerZ;
+      if (Math.hypot(dxp, dzp) < 14) {
+        w.headingRad = Math.atan2(-dzp, -dxp);
+      } else {
+        const fx = T.x * w.dir, fz = T.y * w.dir;
+        w.headingRad = Math.atan2(fz, fx);
+      }
     }
   }
 }

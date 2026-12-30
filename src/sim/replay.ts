@@ -109,4 +109,15 @@ export class ReplayPlayer {
     nlerp(a, b, t, this.pose);
     return { pose: this.pose, progress: this.durationMs > 0 ? target / this.durationMs : 1, done };
   }
+
+  /** Current playback time (ms). */
+  seekMs(): number {
+    return this.tMs;
+  }
+
+  /** Jump to an absolute playback time (ms from the recording start). */
+  seek(targetMs: number): { pose: ReplayPose; progress: number; done: boolean } {
+    this.tMs = Math.max(0, Math.min(this.durationMs, targetMs));
+    return this.update(0);
+  }
 }

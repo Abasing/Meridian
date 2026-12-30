@@ -301,3 +301,46 @@ describe('WalkingCrowd', () => {
     }
   });
 });
+
+describe('WalkingCrowd: player awareness', () => {
+  it('freezes and faces the player when the car is close, resumes after', () => {
+    const c = new WalkingCrowd(world());
+    const w = c.walkers[0];
+    const s0 = w.s;
+    // park the player right next to the walker
+    for (let i = 0; i < 8; i++) c.update(0.25, w.x + 3, w.z + 3);
+    expect(w.s).toBe(s0); // paused
+    // heading faces the player
+    const face = Math.atan2(-(w.z - (w.z + 3)), -(w.x - (w.x + 3)));
+    expect(w.headingRad).toBeCloseTo(face, 5);
+    // player leaves → walking resumes
+    for (let i = 0; i < 6; i++) c.update(0.25, w.x + 600, w.z + 600);
+    expect(w.s).not.toBe(s0);
+  });
+
+  it('sidesteps away when the car is nearly on top of the walker, then returns', () => {
+    const c = new WalkingCrowd(world());
+    const w = c.walkers[0];
+    const d0 = w.dodge;
+    for (let i = 0; i < 10; i++) c.update(0.25, w.x + 2, w.z + 2);
+    expect(Math.abs(w.dodge)).toBeGreaterThan(0.5); // dodged
+    expect(Math.abs(w.dodge)).toBeLessThanOrEqual(2.3);
+    for (let i = 0; i < 20; i++) c.update(0.25, w.x + 500, w.z + 500);
+    expect(Math.abs(w.dodge)).toBeLessThan(0.1); // settled back
+    void d0;
+  });
+
+  it('stays deterministic with a player present', () => {
+    const a = new WalkingCrowd(world());
+    const b = new WalkingCrowd(world());
+    for (let i = 0; i < 20; i++) {
+      const px = 100 + i, pz = -50 + i * 2;
+      a.update(0.25, px, pz);
+      b.update(0.25, px, pz);
+    }
+    for (let i = 0; i < a.walkers.length; i++) {
+      expect(a.walkers[i].x).toBeCloseTo(b.walkers[i].x, 9);
+      expect(a.walkers[i].z).toBeCloseTo(b.walkers[i].z, 9);
+    }
+  });
+});
