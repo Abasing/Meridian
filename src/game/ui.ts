@@ -12,6 +12,7 @@ import { CHAMPIONSHIPS, seriesProgress } from '../sim/championships';
 import { ACHIEVEMENTS } from '../sim/achievements';
 import { EQUIPMENT_SHOP, PAINT_OPTIONS, PROPERTIES } from '../sim/progression';
 import { EVENTS, DISCOVERIES, AIRFIELDS, ROADS, CONTRACTS, type EventDef } from '../sim/worldgen';
+import { todaysContracts, dayOf } from '../sim/dynamicContracts';
 import { tireName } from '../sim/surface';
 
 export type UIScreen = 'none' | 'menu' | 'garage' | 'hangar' | 'events' | 'map' | 'journal' | 'results' | 'licenses' | 'contracts' | 'settings' | 'championships' | 'achievements' | 'outfitter' | 'properties' | 'saves';
@@ -357,13 +358,32 @@ export class UI {
   // ------------------------------------------------------------------ contracts
 
   renderContracts(profile: Profile): void {
-    void profile;
     this.show('contracts');
-    const p = this.panel('CONTRACTS', 'haul · recover · photograph');
+    // static board + the daily procedural rotation (same for every player
+    // on a given day; expedition contracts chain three waypoints)
+    const day = dayOf(profile.playtimeS);
+    const daily = todaysContracts(day);
+    const p = this.panel('CONTRACTS', `haul · recover · photograph · day ${day + 1} rotation`);
+    const head = document.createElement('div');
+    head.className = 'ui-sub';
+    head.textContent = 'standing contracts';
+    p.appendChild(head);
     for (const c of CONTRACTS) {
       const r = this.row(p, `
         <div><div class="t">${c.title} <span style="color:#e0a13a;font-size:12px">₡${c.pay.toLocaleString()}</span></div>
         <div class="d">${c.description}</div></div>`);
+      this.btn(r, 'Accept', () => this.cb.onStartContract(c));
+    }
+    const dailyHead = document.createElement('div');
+    dailyHead.className = 'ui-sub';
+    dailyHead.textContent = `daily rotation · day ${day + 1}`;
+    dailyHead.style.marginTop = '14px';
+    p.appendChild(dailyHead);
+    for (const c of daily) {
+      const legs = c.waypoints ? ` · ${c.waypoints.length} stops` : '';
+      const r = this.row(p, `
+        <div><div class="t">${c.title} <span style="color:#e0a13a;font-size:12px">₡${c.pay.toLocaleString()}</span></div>
+        <div class="d">${c.description}${legs}</div></div>`);
       this.btn(r, 'Accept', () => this.cb.onStartContract(c));
     }
   }
