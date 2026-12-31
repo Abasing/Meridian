@@ -217,6 +217,8 @@ export interface EventDef {
   /** drift events: score to beat within durationS */
   targetScore?: number;
   durationS?: number;
+  /** formation-flight events: score held formation with the AI leader */
+  formation?: boolean;
 }
 
 export const EVENTS: readonly EventDef[] = [
@@ -235,6 +237,7 @@ export const EVENTS: readonly EventDef[] = [
   { id: 'alpine_gates', name: 'Alpine Gate Run', type: 'flight', routeId: 'n_pass', laps: 0, aiCount: 0, rewardTier: 3, licenseReq: 'air_student', description: 'Twelve gates threading the pass. Altitude discipline required.' },
   { id: 'coast_gates', name: 'Coastal Gate Run', type: 'flight', routeId: 's_coast', laps: 0, aiCount: 0, rewardTier: 2, licenseReq: 'air_student', description: 'Low-altitude gates over Aldermere Bay.' },
   { id: 'intl_landing', name: 'Meridian Intl Precision Landing', type: 'flight', routeId: 'city_main', laps: 0, aiCount: 0, rewardTier: 2, licenseReq: 'air_student', description: 'Take off from Meridian Intl, land back within the zone. Smooth touchdowns pay.' },
+  { id: 'wing_formation', name: 'Sunbreak Formation Flight', type: 'flight', routeId: 'n_pass', laps: 0, aiCount: 1, rewardTier: 4, licenseReq: 'air_private', formation: true, targetScore: 3200, durationS: 100, description: 'Hold formation with the Meridian Demo Team leader along the pass. Inside the band builds the streak — fall out and it resets.' },
 ];
 
 // ---------------------------------------------------------------- contracts

@@ -86,6 +86,10 @@ export interface Profile {
   equipment: { winch: boolean; fuelTank: boolean; tires: boolean; tools: boolean };
   achievements: string[];
   worldTimeH: number;
+  /** owned facility ids (see PROPERTIES) */
+  properties: string[];
+  /** rent accrued from properties, collected by visiting them */
+  rentBank: number;
 }
 
 // ---------------------------------------------------------------- equipment
@@ -106,10 +110,10 @@ export function buyEquipment(p: Profile, id: string): boolean {
   return true;
 }
 
-/** Tools discount applied on top of the base repair cost. */
+/** Tools + owned-property discounts applied on top of the base repair cost. */
 export function repairCostFor(p: Profile, v: OwnedVehicle): number {
   const base = repairCost(v);
-  return p.equipment.tools ? Math.round(base * 0.8) : base;
+  return Math.round(base * (1 - totalRepairDiscount(p)));
 }
 
 /** Paint customization: ₡800 flat, updates the car's paint. */
@@ -153,7 +157,92 @@ export function freshProfile(name = 'Rookie'): Profile {
     equipment: { winch: false, fuelTank: false, tires: false, tools: false },
     achievements: [],
     worldTimeH: 9,
+    properties: [],
+    rentBank: 0,
   };
+}
+
+// ---------------------------------------------------------------- properties
+
+/** Spec §15 "Property and facilities": buyable facilities with real perks. */
+export interface PropertyDef {
+  id: string;
+  name: string;
+  pos: { x: number; z: number };
+  price: number;
+  /** repair cost reduction while owned (stacks, capped) */
+  repairDiscount: number;
+  /** ₡ credited to rentBank per 10 km driven while owned */
+  rentPer10km: number;
+  blurb: string;
+}
+
+export const PROPERTIES: readonly PropertyDef[] = [
+  { id: 'harbor_garage', name: 'Harborview Garage', pos: { x: 260, z: 240 }, price: 28000, repairDiscount: 0.15, rentPer10km: 380, blurb: 'A dockside workshop in Meridian. Bays for six, always something being rebuilt.' },
+  { id: 'verdanwood_outpost', name: 'Verdanwood Outpost', pos: { x: -3000, z: 400 }, price: 16000, repairDiscount: 0.1, rentPer10km: 240, blurb: 'A logging cabin turned expedition base at the forest edge.' },
+  { id: 'cinderpeak_chalet', name: 'Cinderpeak Chalet', pos: { x: -560, z: 3400 }, price: 22000, repairDiscount: 0.1, rentPer10km: 300, blurb: 'Ski-lodge garage under the alpine airfield. Ice studs included.' },
+  { id: 'oskaran_depot', name: 'Oskaran Depot', pos: { x: 2600, z: -1500 }, price: 19000, repairDiscount: 0.1, rentPer10km: 260, blurb: 'A sand-strip hangar for the salt pan. Dust gets everywhere.' },
+  { id: 'aldermere_boathouse', name: 'Aldermere Boathouse', pos: { x: -2000, z: -3250 }, price: 24000, repairDiscount: 0.1, rentPer10km: 320, blurb: 'Cliffside boathouse over the bay. The magazine shoots here.' },
+];
+
+/** Rent accrues per 10 km of driving, collected in person at the property. */
+export const PROPERTY_COLLECT_RADIUS_M = 70;
+export const PROPERTY_REPAIR_DISCOUNT_CAP = 0.35;
+
+export function buyProperty(p: Profile, id: string): boolean {
+  const def = PROPERTIES.find((pr) => pr.id === id);
+  if (!def || p.properties.includes(id)) return false;
+  if (p.credits < def.price) return false;
+  p.credits -= def.price;
+  p.properties.push(id);
+  return true;
+}
+
+export function isPropertyOwned(p: Profile, id: string): boolean {
+  return p.properties.includes(id);
+}
+
+/** Stacked repair discount from owned properties (capped). */
+export function propertyRepairDiscount(p: Profile): number {
+  let d = 0;
+  for (const id of p.properties) {
+    const def = PROPERTIES.find((pr) => pr.id === id);
+    if (def) d += def.repairDiscount;
+  }
+  return Math.min(d, PROPERTY_REPAIR_DISCOUNT_CAP);
+}
+
+/** Tools + property discounts, applied multiplicatively. */
+export function totalRepairDiscount(p: Profile): number {
+  const tools = p.equipment.tools ? 0.2 : 0;
+  return 1 - (1 - tools) * (1 - propertyRepairDiscount(p));
+}
+
+/** Call once per driven km batch (same place applyWear is called). */
+export function accruePropertyRent(p: Profile, km: number): void {
+  if (p.properties.length === 0 || km <= 0) return;
+  let per10 = 0;
+  for (const id of p.properties) {
+    const def = PROPERTIES.find((pr) => pr.id === id);
+    if (def) per10 += def.rentPer10km;
+  }
+  p.rentBank += (per10 * km) / 10;
+}
+
+/**
+ * Visit-based rent collection: standing near an owned property banks the
+ * accrued rent into credits. Returns the amount collected (0 otherwise).
+ */
+export function collectPropertyRent(p: Profile, x: number, z: number): number {
+  const near = p.properties.some((id) => {
+    const def = PROPERTIES.find((pr) => pr.id === id);
+    return def && Math.hypot(def.pos.x - x, def.pos.z - z) <= PROPERTY_COLLECT_RADIUS_M;
+  });
+  if (!near || p.rentBank < 1) return 0;
+  const amount = Math.floor(p.rentBank);
+  p.credits += amount;
+  p.rentBank -= amount;
+  return amount;
 }
 
 export function levelOf(xp: number): number {

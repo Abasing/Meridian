@@ -225,4 +225,70 @@ export class SaveManager {
     if (!rec || !rec.data) return null;
     return rec.data as unknown as T;
   }
+
+  // ------------------------------------------------ save management UI ----
+
+  /** Number of rotating backup generations currently on disk. */
+  async backupCount(): Promise<number> {
+    let n = 0;
+    for (let i = 1; i <= BACKUPS; i++) {
+      if (await this.storage.get(BACKUP(i))) n++;
+    }
+    return n;
+  }
+
+  /** Timestamp + integrity of the current slot (for the save screen). */
+  async currentInfo(): Promise<{ savedAt: number; valid: boolean } | null> {
+    const cur = await this.storage.get(CURRENT);
+    if (!cur) return null;
+    return { savedAt: cur.savedAt, valid: isValidRecord(cur) };
+  }
+
+  /**
+   * Restore backup generation n (1 = newest). The pre-restore current record
+   * is rotated into the backups first (transactional — nothing is lost).
+   */
+  async restoreBackup(n: number): Promise<Profile | null> {
+    const rec = await this.storage.get(BACKUP(n));
+    if (!isValidRecord(rec)) return null;
+    const profile = migrateProfile(rec.data as unknown as Record<string, unknown>);
+    await this.save(profile); // pushCurrent rotates: old current → backup1
+    return profile;
+  }
+
+  /** Serialized save for export (download in the UI). Includes checksum. */
+  exportJson(profile: Profile): string {
+    return JSON.stringify(makeRecord(profile), null, 2);
+  }
+
+  /**
+   * Import a previously exported save: validate checksum, migrate, and
+   * install as current. The pre-import record rotates into the backups, so
+   * an import never destroys the existing progression.
+   */
+  async importJson(json: string): Promise<{ ok: boolean; profile?: Profile; error?: string }> {
+    let rec: SaveRecord;
+    try {
+      rec = JSON.parse(json) as SaveRecord;
+    } catch {
+      return { ok: false, error: 'not valid JSON' };
+    }
+    if (!rec || typeof rec !== 'object' || !rec.data || typeof rec.data !== 'object') {
+      return { ok: false, error: 'missing save data' };
+    }
+    if (rec.checksum !== computeChecksum(rec.data)) {
+      return { ok: false, error: 'checksum mismatch — file is corrupt or not a Meridian save' };
+    }
+    const profile = migrateProfile(rec.data as unknown as Record<string, unknown>);
+    await this.save(profile);
+    return { ok: true, profile };
+  }
+
+  /**
+   * Full reset (Save screen, behind a confirm). The current record rotates
+   * into backups first, so even this is recoverable from backup1.
+   */
+  async wipe(): Promise<void> {
+    await this.save(freshProfile());
+  }
 }
