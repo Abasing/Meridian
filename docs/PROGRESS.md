@@ -49,8 +49,16 @@ Newest first. Keep concise. Push with code.
   hosting the static dist) + desktop.yml — Windows NSIS/MSI, macOS app/DMG,
   Linux deb/AppImage built ON CI (sandbox has no Rust); dispatched, run
   queued at wrap time. 1024px app icon added.
-- 201/201 tests (53 new), tsc clean, E2E PASS (now incl. HiZ step), 5
-  pushes. Tauri/desktop + real-GPU perf sweep remain the open items.
+- **RELEASED**: v0.10.0 (web zip) + desktop-v0.10.0 — CI-built desktop
+  bundles VERIFIED END-TO-END: Windows NSIS setup.exe (3.1 MB) + MSI
+  (3.8 MB), macOS aarch64 DMG (3.3 MB), Linux AppImage (87 MB) + deb
+  (3.4 MB). Note: the release glob also caught 2 linuxdeploy tooling
+  AppImages — tighten `**/*.AppImage` to `bundle/appimage/*.AppImage`
+  next time. E2E now also covers the formation event (land → grant jet →
+  event start → leader + band HUD asserted).
+- 201/201 tests (53 new), tsc clean, E2E PASS (HiZ + formation steps), 7
+  pushes. Real-GPU perf sweep remains the only open item (SwiftShader
+  here is ~10x slow-mo; benchmark HUD is the tool).
 
 ## 2026-12-31 — Session 16 (career completion: the spec's last missing systems)
 
