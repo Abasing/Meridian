@@ -372,6 +372,30 @@ export class AudioSystem {
     src.start();
   }
 
+  /** Ambient bird chirp: short descending FM whistle, randomized per call. */
+  playBirdChirp(vol = 1): void {
+    if (!this.ctx || !this.enabled) return;
+    const ctx = this.ctx;
+    if (ctx.state === 'suspended') void ctx.resume();
+    const t0 = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    const base = 2100 + Math.random() * 1400;
+    const g = ctx.createGain();
+    const dur = 0.09 + Math.random() * 0.12;
+    // frequency sweeps down (or up) — the classic two-note chirp shape
+    const sweep = base * (0.55 + Math.random() * 0.25);
+    osc.frequency.setValueAtTime(base, t0);
+    osc.frequency.exponentialRampToValueAtTime(sweep, t0 + dur);
+    g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime(0.05 * vol, t0 + dur * 0.25);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(g);
+    g.connect(this.master!);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.02);
+  }
+
   updateGame(dt: number, state: {
     engine?: { rpm: number; load: number; boost: number; vol: number };
     tires?: { slip: number; bumpiness: number; speedKmh: number; vol: number };

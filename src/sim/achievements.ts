@@ -28,6 +28,9 @@ export const ACHIEVEMENTS: readonly AchievementDef[] = [
   { id: 'champion_any', name: 'Series Champion', desc: 'Complete any championship.', test: (p) => Object.values(p.championships).some((v) => v >= 999) },
   { id: 'odometer_1000', name: 'Road Warrior', desc: 'Drive 1,000 km total.', test: (p) => p.vehicles.reduce((a, v) => a + v.odometerKm, 0) >= 1000 },
   { id: 'max_upgrade', name: 'Master Tuner', desc: 'Max out any upgrade category.', test: (p) => p.vehicles.some((v) => (Object.values(v.upgrades) as number[]).some((lvl) => lvl >= 5)) },
+  { id: 'landlord', name: 'Landlord', desc: 'Own any property.', test: (p) => (p.properties ?? []).length >= 1 },
+  { id: 'estate_3', name: 'The Empire', desc: 'Own 3 properties across Vantara.', test: (p) => (p.properties ?? []).length >= 3 },
+  { id: 'wing_formation', name: 'Wingman', desc: 'Pass the Sunbreak Formation Flight.', test: (p) => (p.records['wing_formation']?.bestPos ?? 0) === 1 },
 ];
 
 /** Returns the ids newly satisfied but not yet stored on the profile. */

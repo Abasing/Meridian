@@ -1288,6 +1288,14 @@ class Game {
         fast: this.mode === 'drive' && this.car.telemetry.speedKmh > 40,
       });
       this.wildlifeView.update(this.wildlife.flocks(), this.wildlife.animals());
+      // ambient bird calls: occasional chirp when a flock is nearby
+      for (const f of this.wildlife.flocks()) {
+        const d = Math.hypot(ap.x - f.anchorX, ap.z - f.anchorZ);
+        if (d < 420 && Math.random() < frameDt * (0.5 * (1 - d / 420))) {
+          this.audio.playBirdChirp(Math.max(0.25, 1 - d / 420));
+          break;
+        }
+      }
       this.airTraffic.update(frameDt);
       this.syncAirTrafficViews();
       if (this.mode === 'drive') {
