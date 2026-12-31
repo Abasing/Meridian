@@ -7,3 +7,6 @@ coverage/
 *.log
 .DS_Store
 e2e-artifacts/
+src-tauri/target/
+src-tauri/gen/
+e2e-artifacts/

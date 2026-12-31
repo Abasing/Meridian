@@ -109,4 +109,5 @@ function makeIcon(size) {
 
 writeFileSync(new URL('../public/icon-192.png', import.meta.url), makeIcon(192));
 writeFileSync(new URL('../public/icon-512.png', import.meta.url), makeIcon(512));
+writeFileSync(new URL('../src-tauri/app-icon.png', import.meta.url), makeIcon(1024));
 console.log('icons written: public/icon-192.png, public/icon-512.png');

@@ -1,0 +1,91 @@
+name: Desktop (Tauri)
+
+# Windows/macOS/Linux desktop bundles of the offline web build. The sandbox
+# has no Rust toolchain, so the repo's Actions are the factory again:
+# tag desktop-v* (or dispatch) to produce installers + portable bundles.
+# The game ships as static files in ../dist; Tauri only hosts the window.
+
+on:
+  push:
+    tags: ['desktop-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            targets: 'appimage,deb'
+          - os: windows-latest
+            targets: 'nsis,msi'
+          - os: macos-latest
+            targets: 'app,dmg'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Linux webkit deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - name: Install Tauri CLI
+        run: npm i -D @tauri-apps/cli@^2
+
+      - name: Generate app icon set (ico/icns/pngs)
+        run: npx tauri icon src-tauri/app-icon.png
+
+      - name: Build desktop bundles
+        run: npx tauri build --bundles ${{ matrix.targets }}
+
+      - name: Upload artifacts (manual dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: meridian-desktop-${{ matrix.os }}
+          path: |
+            src-tauri/target/release/bundle/**/*.exe
+            src-tauri/target/release/bundle/**/*.msi
+            src-tauri/target/release/bundle/**/*.dmg
+            src-tauri/target/release/bundle/**/*.app
+            src-tauri/target/release/bundle/**/*.deb
+            src-tauri/target/release/bundle/**/*.AppImage
+          if-no-files-found: error
+
+      - name: Attach bundles to the release
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            src-tauri/target/release/bundle/**/*.exe
+            src-tauri/target/release/bundle/**/*.msi
+            src-tauri/target/release/bundle/**/*.dmg
+            src-tauri/target/release/bundle/**/*.deb
+            src-tauri/target/release/bundle/**/*.AppImage
+          body: |
+            MERIDIAN desktop bundles (${{ github.ref_name }})
+
+            - Windows: NSIS installer (.exe) / MSI
+            - macOS: app bundle / DMG (unsigned — right-click → Open)
+            - Linux: .deb / AppImage
+
+            Same offline game as the web build; saves persist locally.
+          generate_release_notes: true
