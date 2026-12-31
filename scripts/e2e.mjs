@@ -48,6 +48,19 @@ try {
   console.log('boot: ok');
   await page.screenshot({ path: `${ART}/01-boot.png` });
 
+  // HiZ occlusion culling: the depth pre-pass runs and culls chunks
+  // (verified live: 5-11 culled at boot with SwiftShader's short view)
+  await page.waitForTimeout(4000);
+  const hiz = await page.evaluate(() => ({
+    occ: window.__game.hiz.stats.occluded,
+    tested: window.__game.hiz.stats.tested,
+    passes: window.__game.hiz.stats.passes,
+  }));
+  if (!(hiz.passes > 0 && hiz.tested > 10 && hiz.occ >= 1)) {
+    throw new Error(`HiZ occlusion inactive: ${JSON.stringify(hiz)}`);
+  }
+  console.log(`hiz: ${hiz.occ} occluded of ${hiz.tested} occluders (${hiz.passes} passes)`);
+
   // the car spawns airborne (30m) and chunk physics streams in — wait for
   // ground contact before asserting driving (SwiftShader runs ~10x slow-mo)
   await page.waitForFunction(

@@ -86,9 +86,64 @@ function isBlocked(w: WorldModel, x: number, z: number, margin = 8): boolean {
 }
 
 export class PropsWorld {
+  /** Solid structure meshes suitable as HiZ occluders (city, airfields, landmarks). */
+  private occluderList: THREE.Mesh[] = [];
+  /** Meshes registered as HiZ occluders; the game layer registers them. */
+  solidMeshes(): readonly THREE.Mesh[] { return this.occluderList; }
+
   private group = new THREE.Group();
   private buildingMat: THREE.MeshStandardMaterial;
   private densityMul = 1;
+
+  // far-city impostors: real merged mesh swaps to camera-facing instanced
+  // quads beyond IMPOSTOR_FAR_M (hysteresis back at IMPOSTOR_NEAR_M)
+  private cityBuildings: Array<{ x: number; y: number; z: number; w: number; d: number; h: number; color: number }> = [];
+  private cityMesh: THREE.Mesh | null = null;
+  private cityImpostors: THREE.InstancedMesh | null = null;
+  private cityImpostorMats: THREE.Matrix4[] = [];
+  private impostorMode = false;
+  private lastBillboardPos = { x: NaN, z: NaN };
+  private static readonly IMPOSTOR_FAR_M = 1250;
+  private static readonly IMPOSTOR_NEAR_M = 1120;
+
+  /** Per-frame impostor swap + billboard update (cheap when near the city). */
+  updateCityImpostors(camX: number, camZ: number): void {
+    if (!this.cityMesh || !this.cityImpostors) return;
+    const d = Math.hypot(camX, camZ); // city grid is centered at the origin
+    if (!this.impostorMode && d > PropsWorld.IMPOSTOR_FAR_M) {
+      this.impostorMode = true;
+      this.cityMesh.visible = false;
+      this.cityImpostors.visible = true;
+    } else if (this.impostorMode && d < PropsWorld.IMPOSTOR_NEAR_M) {
+      this.impostorMode = false;
+      this.cityMesh.visible = true;
+      this.cityImpostors.visible = false;
+    }
+    // billboard toward the camera; re-aim when the camera moves (orientation
+    // shifts are sub-pixel at 1 km+, so movement is the only trigger)
+    if (this.impostorMode &&
+      (Math.abs(camX - this.lastBillboardPos.x) > 3 || Math.abs(camZ - this.lastBillboardPos.z) > 3)) {
+      this.lastBillboardPos.x = camX;
+      this.lastBillboardPos.z = camZ;
+      const m = new THREE.Matrix4();
+      const q = new THREE.Quaternion();
+      const up = new THREE.Vector3(0, 1, 0);
+      const pos = new THREE.Vector3();
+      const scale = new THREE.Vector3();
+      for (let i = 0; i < this.cityBuildings.length; i++) {
+        const b = this.cityBuildings[i];
+        const yaw = Math.atan2(camX - b.x, camZ - b.z);
+        q.setFromAxisAngle(up, yaw);
+        pos.set(b.x, b.y + b.h / 2, b.z);
+        scale.set(b.w, b.h, 1);
+        m.compose(pos, q, scale);
+        this.cityImpostorMats[i] = m.clone();
+        this.cityImpostors.setMatrixAt(i, m);
+      }
+      this.cityImpostors.instanceMatrix.needsUpdate = true;
+    }
+  }
+
 
   constructor(private w: WorldModel, private scene: THREE.Scene) {
     this.buildingMat = PropsWorld.makeBuildingMaterial();
@@ -327,6 +382,7 @@ export class PropsWorld {
       }
     }
     // one merged geometry for all buildings (static city)
+    this.cityBuildings = blockPositions.slice();
     const geoms: THREE.BufferGeometry[] = [];
     for (const b of blockPositions) {
       const g = new THREE.BoxGeometry(b.w, b.h, b.d);
@@ -357,6 +413,86 @@ export class PropsWorld {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       this.group.add(mesh);
+      this.occluderList.push(mesh);
+      this.cityMesh = mesh;
+      this.buildCityImpostor();
+    }
+  }
+
+  /**
+   * Far-city impostors: one camera-facing quad per building with a baked
+   * facade texture (albedo windows + separate lit-window emissive map).
+   * Visible only beyond ~1.2 km where individual buildings are sub-pixel;
+   * the real merged mesh renders inside that ring.
+   */
+  private buildCityImpostor(): void {
+    if (this.cityImpostors) {
+      this.cityImpostors.geometry.dispose();
+      (this.cityImpostors.material as THREE.Material).dispose();
+      this.group.remove(this.cityImpostors);
+      this.cityImpostors = null;
+    }
+    if (!this.cityBuildings.length) return;
+    const rng = new Rng(0xfaceade);
+    // albedo: facade + dark window grid; emissive: subset of lit windows
+    const W = 96, H = 192;
+    const albedo = document.createElement('canvas');
+    albedo.width = W; albedo.height = H;
+    const emissive = document.createElement('canvas');
+    emissive.width = W; emissive.height = H;
+    const a = albedo.getContext('2d')!;
+    const e = emissive.getContext('2d')!;
+    a.fillStyle = '#9a9a9a'; a.fillRect(0, 0, W, H);
+    e.fillStyle = '#000000'; e.fillRect(0, 0, W, H);
+    for (let y = 5; y < H - 8; y += 13) {
+      for (let x = 5; x < W - 8; x += 15) {
+        a.fillStyle = '#2b3038';
+        a.fillRect(x, y, 9, 8);
+        if (rng.chance(0.28)) {
+          e.fillStyle = rng.chance(0.7) ? '#ffd9a0' : '#cfe4ff';
+          e.fillRect(x, y, 9, 8);
+        }
+      }
+    }
+    const albedoTex = new THREE.CanvasTexture(albedo);
+    albedoTex.colorSpace = THREE.SRGBColorSpace;
+    const emissiveTex = new THREE.CanvasTexture(emissive);
+    emissiveTex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshStandardMaterial({
+      map: albedoTex, emissiveMap: emissiveTex, emissive: 0xffffff, emissiveIntensity: 0,
+      roughness: 0.85, metalness: 0.05, side: THREE.DoubleSide,
+    });
+    const geom = new THREE.PlaneGeometry(1, 1);
+    geom.translate(0, 0.5, 0); // base-anchored: scale.y = building height
+    const inst = new THREE.InstancedMesh(geom, mat, this.cityBuildings.length);
+    const colors = new Float32Array(this.cityBuildings.length * 3);
+    const m = new THREE.Matrix4();
+    const col = new THREE.Color();
+    this.cityImpostorMats = [];
+    for (let i = 0; i < this.cityBuildings.length; i++) {
+      const b = this.cityBuildings[i];
+      // initial orientation: face +Z (re-aimed on the first camera move)
+      m.identity().compose(
+        new THREE.Vector3(b.x, b.y + b.h / 2, b.z),
+        new THREE.Quaternion(),
+        new THREE.Vector3(b.w, b.h, 1),
+      );
+      inst.setMatrixAt(i, m);
+      this.cityImpostorMats[i] = m.clone();
+      col.setHex(b.color);
+      colors[i * 3] = col.r; colors[i * 3 + 1] = col.g; colors[i * 3 + 2] = col.b;
+    }
+    inst.instanceColor = new THREE.InstancedBufferAttribute(colors, 3);
+    inst.visible = false; // impostors appear only when the real mesh is hidden
+    inst.frustumCulled = false;
+    this.group.add(inst);
+    this.cityImpostors = inst;
+  }
+
+  /** Night mode: impostor windows follow the real buildings' glow. */
+  setImpostorNight(nightFactor: number): void {
+    if (this.cityImpostors) {
+      (this.cityImpostors.material as THREE.MeshStandardMaterial).emissiveIntensity = nightFactor * 1.6;
     }
   }
 
@@ -372,6 +508,7 @@ export class PropsWorld {
       runway.rotation.y = af.heading;
       runway.receiveShadow = true;
       this.group.add(runway);
+      this.occluderList.push(runway);
       // hangar + tower
       const hangar = new THREE.Mesh(
         new THREE.BoxGeometry(30, 10, 24),
@@ -382,6 +519,7 @@ export class PropsWorld {
       hangar.position.set(hx, h + 5, hz);
       hangar.castShadow = true;
       this.group.add(hangar);
+      this.occluderList.push(hangar);
       const tower = new THREE.Mesh(
         new THREE.BoxGeometry(8, 16, 8),
         new THREE.MeshStandardMaterial({ color: 0x8a8275, roughness: 0.85 }),
@@ -389,6 +527,7 @@ export class PropsWorld {
       tower.position.set(hx + 24 * Math.cos(af.heading), h + 8, hz + 24 * Math.sin(af.heading));
       tower.castShadow = true;
       this.group.add(tower);
+      this.occluderList.push(tower);
     }
   }
 
@@ -415,6 +554,7 @@ export class PropsWorld {
       }
       mesh.castShadow = true;
       this.group.add(mesh);
+      this.occluderList.push(mesh);
     }
   }
 
@@ -449,9 +589,10 @@ export class PropsWorld {
     return out;
   }
 
-  /** Night mode: building windows light up. */
+  /** Night mode: building windows light up (real mesh + impostors). */
   setNight(nightFactor: number): void {
     this.buildingMat.emissiveIntensity = nightFactor * 1.6;
+    this.setImpostorNight(nightFactor);
   }
 
   /** Simple physics for the city: approximate buildings as static boxes. */

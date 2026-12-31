@@ -105,6 +105,13 @@ diffuseColor.rgb *= 1.0 - mrdShadow * 0.42;`);
     return this.chunks.size;
   }
 
+  /** Resident chunk meshes (HiZ occlusion registry + diagnostics). */
+  occluderMeshes(): THREE.Mesh[] {
+    const out: THREE.Mesh[] = [];
+    for (const chunk of this.chunks.values()) out.push(chunk.mesh);
+    return out;
+  }
+
   update(playerX: number, playerZ: number, budgetMs = 6): void {
     const t0 = performance.now();
     const ccx = Math.floor(playerX / CHUNK_SIZE);

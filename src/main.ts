@@ -39,6 +39,7 @@ import { AirTrafficSystem } from './sim/airTraffic';
 import { FormationLeader, FormationSession, evaluateFormationEvent, FORMATION_NEAR_M, FORMATION_FAR_M } from './sim/formation';
 import { WildlifeRenderer } from './render/wildlifeMesh';
 import { createAmbientPlane, type AmbientPlaneView } from './render/airTrafficMesh';
+import { HiZOccluder } from './render/occlusion';
 import { startContract, tickContract, contractPayout, contractObjective, type ContractSession } from './sim/contracts';
 import { buildGateCourse, tickGateCourse, gateScore, makeLandingChallenge, scoreLanding, type GateCourse, type LandingChallenge } from './sim/flight';
 import { SaveManager } from './sim/save';
@@ -176,6 +177,10 @@ class Game {
   private airTraffic!: AirTrafficSystem;
   private airTrafficViews: AmbientPlaneView[] = [];
 
+  // HiZ occlusion culling (mirage-inspired; queued since session 3)
+  private hiz: HiZOccluder | null = null;
+  private hizChunkRegen = 0;
+
   // formation flight event (spec §3B)
   private formationLeader: FormationLeader | null = null;
   private formation = new FormationSession();
@@ -207,6 +212,10 @@ class Game {
     new RoadRenderer(this.worldModel, this.rc.scene).buildAll();
     this.props = new PropsWorld(this.worldModel, this.rc.scene);
     this.props.build();
+    // HiZ occlusion culling: terrain chunks register as they stream; solid
+    // structures (city, airfields, landmarks) are static occluders
+    this.hiz = new HiZOccluder(this.rc.renderer, this.rc.scene, this.rc.camera);
+    for (const m of this.props.solidMeshes()) this.hiz.register(m);
     // ambient traffic (kinematic scenery around the player) + parked cars + walkers
     this.traffic = new TrafficSystem(this.worldModel);
     this.trafficView = new TrafficRenderer(this.rc.scene);
@@ -1511,6 +1520,18 @@ class Game {
       this.view.update(this.car);
       this.camRig.update(frameDt, this.rc.camera, this.car);
     }
+    // HiZ occlusion: depth pre-pass + conservative chunk culling, then render
+    if (this.hiz) {
+      this.hizChunkRegen--;
+      if (this.hizChunkRegen <= 0) {
+        this.hizChunkRegen = 90;
+        for (const m of this.terrain.occluderMeshes()) this.hiz.register(m);
+        this.hiz.sync();
+      }
+      this.hiz.update();
+    }
+    // far-city impostor swap + billboard update
+    this.props.updateCityImpostors(this.rc.camera.position.x, this.rc.camera.position.z);
     this.rc.renderer.render(this.rc.scene, this.rc.camera);
 
     // photo capture must happen in the same frame as the render (no
@@ -1527,6 +1548,7 @@ class Game {
         bodies: (this.world.world.bodies as unknown as { len(): number }).len(),
         chunks: this.terrain.chunkCount(),
         traffic: this.trafficCount,
+        occluded: this.hiz?.stats.occluded,
       };
       this.bench.frame(frameDt, this.rc.renderer, probe,
         this.mode === 'fly' && this.aircraft ? this.aircraft.cfg.name : `${this.car.spec.name} @ ${Math.round(this.car.telemetry.speedKmh)} km/h`);

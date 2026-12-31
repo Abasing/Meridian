@@ -15,6 +15,8 @@ export interface PerfProbe {
   chunks: number;
   /** traffic vehicles active */
   traffic: number;
+  /** objects hidden by HiZ occlusion culling (optional) */
+  occluded?: number;
 }
 
 export class BenchmarkHud {
@@ -67,6 +69,7 @@ export class BenchmarkHud {
         `geoms ${i.memory.geometries}  tex ${i.memory.textures}\n` +
         `programs ${i.programs?.length ?? 0}  physics ${probe.physicsMs.toFixed(2)} ms  bodies ${p.bodies}\n` +
         `chunks ${p.chunks}  traffic ${p.traffic}` +
+        (p.occluded !== undefined ? `  hiz-occluded ${p.occluded}` : '') +
         (this.gpuMemHeap >= 0 ? `  jsheap ${this.gpuMemHeap.toFixed(0)} MB` : '');
     }
   }
