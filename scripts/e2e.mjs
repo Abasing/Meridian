@@ -149,6 +149,47 @@ try {
   if (!(agl > 12)) throw new Error(`aircraft did not take off (${Math.round(agl)} m AGL)`);
   await page.screenshot({ path: `${ART}/05-takeoff.png` });
 
+  // formation flight: land the trainer (teleport to the runway, legit exit),
+  // grant the jet, start the event, confirm the leader + band HUD are live
+  await page.evaluate(() => {
+    const g = window.__game;
+    // settle the trainer back onto the runway so exitFlyMode accepts it
+    const y = g.worldModel.terrainHeight(1250, 550);
+    g.aircraft.body.setTranslation({ x: 1250, y: y + 2.2, z: 550 }, true);
+    g.aircraft.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    g.aircraft.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  });
+  await page.waitForTimeout(2500);
+  await page.evaluate(() => {
+    const g = window.__game;
+    g.exitFlyMode();
+    if (!g.profile.aircraft.some((a) => a.id === 'vanguard_t2')) {
+      g.profile.aircraft.push({ id: 'vanguard_t2', hours: 0, condition: 1 });
+    }
+    const def = {
+      id: 'e2e_formation', name: 'E2E Formation', type: 'flight', routeId: 'n_pass',
+      laps: 0, aiCount: 1, rewardTier: 4, licenseReq: 'air_private',
+      formation: true, targetScore: 5, durationS: 25, description: 'e2e',
+    };
+    g.startFlightEvent(def);
+  });
+  await page.waitForTimeout(2500);
+  const formState = await page.evaluate(() => {
+    const g = window.__game;
+    const huds = Array.from(document.querySelectorAll('div[style*="130px"]'));
+    return {
+      mode: g.mode,
+      jet: g.activeAircraftId ?? null,
+      leader: !!g.formationLeader,
+      hudVisible: huds.some((h) => h.style.display === 'block' && h.textContent.includes('FORMATION')),
+    };
+  });
+  console.log(`formation: mode=${formState.mode} jet=${formState.jet} leader=${formState.leader} hud=${formState.hudVisible}`);
+  if (!(formState.jet === 'vanguard_t2' && formState.leader && formState.hudVisible)) {
+    throw new Error(`formation event did not start: ${JSON.stringify(formState)}`);
+  }
+  await page.screenshot({ path: `${ART}/06-formation.png` });
+
   if (pageErrors.length) throw new Error(`page errors: ${pageErrors.join(' | ')}`);
   console.log('E2E PASS — boot, drive, menu, flagship, takeoff, no page errors');
   exitCode = 0;
