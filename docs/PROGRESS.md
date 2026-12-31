@@ -2,6 +2,56 @@
 
 Newest first. Keep concise. Push with code.
 
+## 2026-12-31 — Session 17 (world life, perf milestones, desktop packaging)
+
+- **Wildlife** (spec §4 "Include wildlife"): bird flocks over 6 landmarks —
+  shared circuit with per-bird offsets, scatter burst when the player (car
+  or aircraft) gets close, regroup after 14s; ground animals (deer/hares)
+  spawn in wild biomes only, wander home radii, flee fast cars at 1.6×
+  radius, despawn far. Instanced renderers with per-instance phase shaders
+  (same injection pattern as the walking crowd); ambient chirps by distance.
+  13 tests.
+- **Civilian air traffic** (spec §4): AI puddle-jumpers + freighters live on
+  the airfield network — takeoff roll → climb (terrain floor) → banked cruise
+  → aligned 3.2° final approach → rollout → apron pause → depart. Lightweight
+  per-plane views (fuselage/wings/tail/spinning props); freighting the sky
+  with 3 staggered planes. 6 tests incl. terrain-clearance invariant.
+- **Formation flight** (spec §3B "Formation challenges against offline AI"):
+  new Sunbreak Formation Flight event (jet-gated) — AI leader flies Meridian
+  Intl → the pass spine at 92 m/s; scoring inside the 14–55 m band with a
+  ×4 streak multiplier, 5s grace; results/payouts/records like drift.
+  8 tests.
+- **Properties** (spec §15 "Property and facilities"): 5 buyable facilities
+  (Harborview Garage, Verdanwood Outpost, Cinderpeak Chalet, Oskaran Depot,
+  Aldermere Boathouse) with real perks — stacked repair discounts (cap 35%,
+  multiplicative with tools), rent accruing per 10 km driven and collected
+  by VISITING the property, map fast travel, physical world structures with
+  signposts (fast travel lands somewhere real). 10 tests. New Properties
+  screen + map markers.
+- **Save management screen** (spec §18): save now, export/import .json
+  (checksum-validated, tamper-rejecting, import rotates old save to
+  backup1), restore backup generations 1–3, wipe (recoverable via backup1).
+  10 tests incl. corruption paths.
+- **HiZ occlusion culling** (mirage-inspired, queued since session 3):
+  160×90 RGBADepthPacking depth pre-pass of solid occluders (streamed
+  chunks + city + airfield + landmarks + property structures) → readback →
+  CPU min-mip pyramid → conservative AABB test (near/border/huge-rect
+  guards, 2-frame cadence). VERIFIED live: 5–11 chunks culled per location;
+  E2E now asserts the pass runs and culls. 12 unit tests (pyramid, unpack,
+  projection — fixed a real NaN bug: Vector3.applyMatrix4 hides clip w).
+- **Far-city building impostors**: baked facade albedo + lit-window
+  emissive canvas, one camera-facing quad per building; swaps in beyond
+  1250 m (hysteresis 1120 m), night windows follow the real mesh. VERIFIED
+  live: 107 billboards far / real merged mesh near.
+- **Achievements +18 → 18 total** (Landlord, The Empire, Wingman) and
+  ambient bird chirp audio. Benchmark HUD shows hiz-occluded count.
+- **Tauri desktop packaging**: src-tauri scaffold (v2 conf/Cargo/main.rs
+  hosting the static dist) + desktop.yml — Windows NSIS/MSI, macOS app/DMG,
+  Linux deb/AppImage built ON CI (sandbox has no Rust); dispatched, run
+  queued at wrap time. 1024px app icon added.
+- 201/201 tests (53 new), tsc clean, E2E PASS (now incl. HiZ step), 5
+  pushes. Tauri/desktop + real-GPU perf sweep remain the open items.
+
 ## 2026-12-31 — Session 16 (career completion: the spec's last missing systems)
 
 - **Championship series** (spec: "championships"): 3 series (Circuit, Rally

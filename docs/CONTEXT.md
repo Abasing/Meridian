@@ -86,7 +86,7 @@ Key mandates honored:
 
 ## 6. Save schema (v1)
 
-profile: { version, name, credits, playtimeS, pos, heading, vehicles: [{ id, upgrades{engine,turbo,trans,diff,susp,brakes,tires,aero,weight,cooling}, condition{engine,susp,tires,body}, odometerKm, paint }], aircraft: [{ id, condition, hours }], activeVehicle, licenses{ground,drift,rally,airStudent,airPrivate,airCommercial}, xp{ground,air,expedition}, reputation{racer,pilot,explorer}, championships{seriesId→stage}, records{eventId→{bestTimeMs,bestPos}}, discoveries[], journal[], equipment{winch,fuelTank,tires,tools}, worldTimeH, weather, settings }.
+profile: { version, name, credits, playtimeS, pos, heading, vehicles: [{ id, upgrades{engine,turbo,trans,diff,susp,brakes,tires,aero,weight,cooling}, condition{engine,susp,tires,body}, odometerKm, paint }], aircraft: [{ id, condition, hours }], activeVehicle, licenses{...}, xp{ground,air,expedition}, reputation{racer,pilot,explorer}, championships{seriesId→stage}, records{eventId→{bestTimeMs,bestPos}}, discoveries[], photos[], equipment{winch,fuelTank,tires,tools}, achievements[], worldTimeH, properties[], rentBank } (v1 additive migrations; deepMerge over freshProfile fills new fields on old saves).
 Migrations: additive; `migrateN_to_N1` chain; unknown fields preserved. Integrity: FNV-1a checksum over canonical JSON string. IDB stores: `meridian` → `saves` (keys `profile:current`, `profile:backup1..3`), `settings`, `records`.
 
 ## 7. Session workflow rules
@@ -99,6 +99,8 @@ Migrations: additive; `migrateN_to_N1` chain; unknown fields preserved. Integrit
 6. Commit attribution: end messages with `Co-Authored-By: Z CLI <noreply@z.ai>`.
 
 ## 8. Current state & next steps (strike through when done)
+
+0. [x] SESSION 17 DONE (world life + perf + desktop): wildlife (bird flocks w/ scatter+regroup, fleeing deer/hares — city biome excluded), civilian air traffic (AI planes loop takeoff→cruise→approach→land on the airfield network), formation flight event (Sunbreak Formation, jet-gated, band scoring ×streak), properties (5 buyable facilities w/ repair discounts + visit-collected rent + physical buildings + map fast travel), save management screen (export/import/restore/wipe, checksum-validated), **HiZ occlusion culling** (160×90 RGBADepthPacking pre-pass → CPU min-mip pyramid → conservative chunk culling, verified 5-11 chunks culled, E2E-locked), far-city building impostors (107 billboards beyond 1250m, night windows follow), property world structures, bird chirps, 3 new achievements. 201/201 tests; Tauri desktop workflow added (builds on CI — sandbox has no Rust).
 
 1. [x] Repo + context doc; stack pivot committed
 2. [ ] OPEN_SOURCE_RESEARCH.md from real inspections (3 agents running: vehicle physics repos, world/water/snow repos, library ecosystem)
