@@ -2,6 +2,43 @@
 
 Newest first. Keep concise. Push with code.
 
+## 2026-12-31 — Session 18 (established-library adoption + dynamic contracts)
+
+- **"Use established libraries" audit** (user directive + librecorsa pointer):
+  librecorsa INSPECTED — it's an AGPL-3.0 racing GAME (Rust WASM sim fused to
+  its own loop), not a library; importing any of it would force all of
+  Meridian to AGPL. Technique notes mined (500 Hz sub-stepping, deterministic
+  digests, meshopt/KTX2) into the research doc; zero code imported.
+- **postprocessing (vanruesc, Zlib, 6.39.6) ADOPTED** — the research pin from
+  session 2 finally wired: HDR half-float composer, Bloom + DoF (focus tracks
+  the active vehicle) + Vignette + SMAA (ultra) + ACES tone mapping in-chain;
+  tiered off quality presets; SwiftShader keeps the direct-render path
+  (GLSL3 guard, same lesson as clouds). Spec §12 camera stack closed.
+- **three's CSM addon ADOPTED** (spec §9 four cascades): 4 cascades on
+  hardware, 2x1024 on SwiftShader so the E2E exercises the real path;
+  onBeforeCompile re-chained so the terrain cloud-shadow injection survives;
+  every lit material registered (unregistered materials would accumulate all
+  four cascade lights), dynamic spawns register on creation. BUG found+fixed:
+  CSM lightDirection = direction light TRAVELS (negate the toward-sun vector
+  or the world gets lit from below). VERIFIED: shadows-on/off pixel-diff =
+  166k px (18% of frame, avg Δ89) at identical pose/time; midday exposure
+  matches the pre-CSM reference; E2E PASS on the CSM path.
+- **BufferGeometryUtils.adopted** — 3 hand-rolled geometry mergers deleted
+  (props x2, wildlifeMesh).
+- **Dep hygiene**: dead simplex-noise removed (worldgen value-noise is
+  load-bearing — swapping would regenerate the world); jolt-physics to
+  devDependencies (benchmark scripts only).
+- **Dynamic daily contracts** (spec: dynamic contracts + long-distance
+  expeditions): deterministic per-playtime-day rotation — 2 deliveries
+  sampled on the road network (pay by distance), 1 recovery at a remote
+  discovery, 1 three-waypoint EXPEDITION chaining remote stops in order
+  (ContractSession.legIdx walks the legs; objective HUD 'Expedition n/3').
+  Contract board: standing + daily sections. 9 tests; Vec2 .y/.z coordinate
+  bug caught by tests pre-push.
+- Tauri release glob tightened (bundle/<target>/ dirs — the `**` glob had
+  uploaded 2 linuxdeploy tooling AppImages; both deleted from the release).
+- 210/210 tests (9 new), tsc clean, E2E PASS.
+
 ## 2026-12-31 — Session 17 (world life, perf milestones, desktop packaging)
 
 - **Wildlife** (spec §4 "Include wildlife"): bird flocks over 6 landmarks —
