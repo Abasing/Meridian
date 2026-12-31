@@ -41,6 +41,8 @@ import { WildlifeRenderer } from './render/wildlifeMesh';
 import { createAmbientPlane, type AmbientPlaneView } from './render/airTrafficMesh';
 import { HiZOccluder } from './render/occlusion';
 import { createPostFx, tierForQuality, type PostFx } from './render/postfx';
+import { createCascadeShadows, type CascadeShadows } from './render/csm';
+import { isSoftwareRenderer } from './render/clouds';
 import { startContract, tickContract, contractPayout, contractObjective, type ContractSession } from './sim/contracts';
 import { buildGateCourse, tickGateCourse, gateScore, makeLandingChallenge, scoreLanding, type GateCourse, type LandingChallenge } from './sim/flight';
 import { SaveManager } from './sim/save';
@@ -186,6 +188,9 @@ class Game {
   // software rasterizers which get the verified direct-render path)
   private postfx: PostFx | null = null;
 
+  // cascaded sun shadows (three's established CSM addon; spec §9 four cascades)
+  private csmShadows: CascadeShadows | null = null;
+
   // formation flight event (spec §3B)
   private formationLeader: FormationLeader | null = null;
   private formation = new FormationSession();
@@ -258,6 +263,19 @@ class Game {
     // post-processing composer (real GPUs only — SwiftShader keeps direct render)
     this.postfx = createPostFx(this.rc.renderer, this.rc.scene, this.rc.camera);
     if (this.postfx) this.postfx.setTier(tierForQuality(this.quality.pixelRatio));
+    // cascaded sun shadows (four cascades on hardware; SwiftShader gets two
+    // smaller cascades so the E2E exercises the same path at playable speed)
+    if (this.quality.shadowRes > 0) {
+      const soft = isSoftwareRenderer(this.rc.renderer);
+      this.csmShadows = createCascadeShadows(this.rc.scene, this.rc.camera,
+        this.rc.skyUniforms.sunPosition.value as THREE.Vector3, {
+          cascades: soft ? 2 : 4,
+          shadowMapSize: soft ? 1024 : Math.min(this.quality.shadowRes, 2048),
+          maxFar: Math.max(1200, this.quality.viewDistance),
+        });
+      this.rc.scene.remove(this.rc.sun); // cascade lights replace the single map
+      if (soft) this.flashToast('Cascaded shadows active (2-cascade software mode)');
+    }
     this.clouds = new CloudLayer(this.rc.scene, { steps: this.quality.cloudSteps, segments: 48 }, this.rc.renderer);
     // terrain shares the cloud uniforms -> moving cloud shadows align with the sky
     this.terrain.enableCloudShadows(this.clouds.coverageUniform, this.clouds.windUniform);
@@ -503,6 +521,11 @@ class Game {
   private applyAndPersistQuality(): void {
     if (!this.rc) return;
     if (this.postfx) this.postfx.setTier(tierForQuality(this.quality.pixelRatio));
+    if (this.csmShadows) {
+      this.csmShadows.setShadowsEnabled(this.quality.shadowRes > 0);
+      this.csmShadows.csm.maxFar = Math.max(1200, this.quality.viewDistance);
+      this.csmShadows.update();
+    }
     applyQuality(this.quality, {
       rc: this.rc,
       clouds: this.clouds,
@@ -568,6 +591,7 @@ class Game {
     }
     this.view = createVehicleView(spec, owned.paint);
     this.rc.scene.add(this.view.root);
+    this.csmShadows?.register(this.view.root);
     this.syncBodyDamage();
     this.camRig.reset(this.car, this.rc.camera);
     el('vehicle-name').textContent = spec.name;
@@ -593,6 +617,7 @@ class Game {
     );
     this.aircraftView = createAircraftView(cfg, 0xdfe3e8, this.playerAircraftWeathering);
     this.rc.scene.add(this.aircraftView.root);
+    this.csmShadows?.register(this.aircraftView.root);
     this.resume();
     this.flashToast(`${cfg.name} — Meridian Intl. Full throttle (W), rotate at speed (↑).`);
   }
@@ -753,6 +778,7 @@ class Game {
       if (!r.ai) continue;
       const view = createVehicleView(spec, AI_PAINTS[parseInt(r.id.slice(3), 10) % AI_PAINTS.length]);
       this.rc.scene.add(view.root);
+      this.csmShadows?.register(view.root);
       this.aiViews.push({ view, racer: r });
     }
     this.ui.showRaceHud();
@@ -1455,7 +1481,15 @@ class Game {
           stormMul: 1 + Math.min(1.8, wSample.precipRate * 0.14),
           windMs: wSample.windSpeed, windDirRad: wSample.windDirRad,
         }, nightF);
-      this.rc.sun.intensity *= CloudLayer.cloudShadowFactor(wSample.cloudiness);
+      const cloudF = CloudLayer.cloudShadowFactor(wSample.cloudiness);
+      if (this.csmShadows) {
+        // dayF-driven base mirrors setSunAngle's formula; cascade lights own
+        // direction+intensity from here on
+        this.csmShadows.setSunState(sunDir, (0.15 + 3.1 * dayF) * cloudF, sunCol.getHex());
+        this.csmShadows.update();
+      } else {
+        this.rc.sun.intensity *= cloudF;
+      }
     }
 
     // ambient traffic + parked cars + walking crowd (visual sync, runs always)
@@ -1620,6 +1654,7 @@ class Game {
         if (!this.wingmanView) {
           this.wingmanView = createAircraftView(ZENITH_FX, 0x9aa2ad, this.wingmanWeathering);
           this.rc.scene.add(this.wingmanView.root);
+          this.csmShadows?.register(this.wingmanView.root);
         }
         this.wingmanView.root.visible = true;
       }
@@ -1666,6 +1701,7 @@ class Game {
         view = createAmbientPlane(planes[i].kind);
         this.airTrafficViews.push(view);
         this.rc.scene.add(view.root);
+        this.csmShadows?.register(view.root);
       }
       view.update(planes[i]);
     }
@@ -1728,6 +1764,7 @@ class Game {
     if (!this.formationView) {
       this.formationView = createAircraftView(ZENITH_FX, 0x9aa2ad, this.wingmanWeathering);
       this.rc.scene.add(this.formationView.root);
+      this.csmShadows?.register(this.formationView.root);
     }
     this.formationView.root.visible = true;
     this.enterFlyMode('vanguard_t2');
