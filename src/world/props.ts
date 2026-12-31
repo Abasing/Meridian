@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { WorldModel, DISCOVERIES, AIRFIELDS, SEA_LEVEL } from '../sim/worldgen';
+import { PROPERTIES } from '../sim/progression';
 import { Rng } from '../sim/math';
 
 /** Baked tree impostor texture (deterministic silhouette + canopy shading). */
@@ -250,6 +251,7 @@ export class PropsWorld {
     this.buildCity(rng);
     this.buildAirfields();
     this.buildLandmarks();
+    this.buildProperties();
     this.scene.add(this.group);
   }
 
@@ -598,5 +600,79 @@ export class PropsWorld {
   /** Simple physics for the city: approximate buildings as static boxes. */
   addCityPhysics(rapierWorld: import('@dimforge/rapier3d-compat').World, rapier: typeof import('@dimforge/rapier3d-compat')): void {
     void rapierWorld; void rapier; // implemented when collision polish lands
+  }
+
+  /**
+   * Physical structures at every property site (Harborview Garage,
+   * Verdanwood Outpost, Cinderpeak Chalet, Oskaran Depot, Aldermere
+   * Boathouse) so the buyable facilities are real places in the world —
+   * fast travel and rent collection land somewhere visible. Distinct
+   * silhouette per property; signpost with the name.
+   */
+  private buildProperties(): void {
+    const bodyMat = (hex: number) => new THREE.MeshStandardMaterial({ color: hex, roughness: 0.9 });
+    for (const prop of PROPERTIES) {
+      const h = this.w.terrainHeight(prop.pos.x, prop.pos.z);
+      const g = new THREE.Group();
+      g.position.set(prop.pos.x, h, prop.pos.z);
+      const id = prop.id;
+      const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, ry = 0) => {
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(x, y, z);
+        m.rotation.y = ry;
+        m.castShadow = true;
+        m.receiveShadow = true;
+        g.add(m);
+        if (y > 1.5 && geo.getAttribute('position').count < 500) this.occluderList.push(m);
+        return m;
+      };
+      if (id === 'harbor_garage') {
+        // wide dockside workshop: low hall + big door + flat roof
+        const wall = bodyMat(0x7d746a);
+        add(new THREE.BoxGeometry(18, 7, 12), wall, 0, 3.5, 0);
+        add(new THREE.BoxGeometry(18.4, 0.5, 12.4), bodyMat(0x5d626e), 0, 7.2, 0);
+        add(new THREE.BoxGeometry(7, 5.2, 0.4), bodyMat(0x3d6fa8), 0, 2.6, 6.1);
+        for (const dx of [-6, 0, 6]) add(new THREE.BoxGeometry(0.25, 5.5, 0.25), wall, dx, 2.75, 6.3);
+      } else if (id === 'verdanwood_outpost') {
+        // log cabin with gabled roof
+        const log = bodyMat(0x6b5138);
+        add(new THREE.BoxGeometry(11, 4.5, 8), log, 0, 2.25, 0);
+        add(new THREE.ConeGeometry(8.2, 3.2, 4), bodyMat(0x4a3826), 0, 6.4, 0, Math.PI / 4);
+        add(new THREE.BoxGeometry(1.6, 2.6, 0.3), bodyMat(0x2f6f4f), 0, 1.3, 4.1);
+      } else if (id === 'cinderpeak_chalet') {
+        // alpine chalet: steep pitched roof, snow-cap windows
+        add(new THREE.BoxGeometry(13, 5, 10), bodyMat(0x8a6f52), 0, 2.5, 0);
+        add(new THREE.ConeGeometry(9.4, 4.4, 4), bodyMat(0xe8e6e0), 0, 7.2, 0, Math.PI / 4);
+        for (const dx of [-4, 4]) {
+          add(new THREE.BoxGeometry(2.4, 1.6, 0.3), bodyMat(0xffd9a0), dx, 3.4, 5.1);
+        }
+        add(new THREE.BoxGeometry(1.8, 2.8, 0.3), bodyMat(0x28282e), 0, 1.4, 5.1);
+      } else if (id === 'oskaran_depot') {
+        // desert hangar: arched quonset roof + sand berm
+        const arch = new THREE.Mesh(new THREE.CylinderGeometry(6, 6, 16, 12, 1, false, 0, Math.PI), bodyMat(0xb3591e));
+        arch.rotation.set(Math.PI / 2, 0, 0);
+        arch.position.set(0, 0, 0);
+        arch.castShadow = true;
+        g.add(arch);
+        this.occluderList.push(arch);
+        add(new THREE.BoxGeometry(16, 1.2, 14), bodyMat(0xc2996a), 0, 0.4, 0);
+        add(new THREE.BoxGeometry(6, 4.4, 0.4), bodyMat(0x6a523a), 0, 2.2, 6.2);
+      } else if (id === 'aldermere_boathouse') {
+        // cliffside boathouse: timber shed + slipway
+        add(new THREE.BoxGeometry(10, 5.5, 9), bodyMat(0x71675a), 0, 2.75, 0);
+        add(new THREE.BoxGeometry(10.8, 0.5, 9.8), bodyMat(0x37414d), 0, 5.7, 0);
+        add(new THREE.BoxGeometry(3.4, 4.2, 0.4), bodyMat(0x1f6feb), 0, 2.1, 4.6);
+        add(new THREE.BoxGeometry(4.5, 0.4, 12), bodyMat(0x5d5245), 0, 0.3, 11);
+      }
+      // signpost with a name plate (readable at fast-travel arrival)
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.6, 0.22), bodyMat(0x4a4436));
+      post.position.set(8.5, 1.3, 8.5);
+      post.castShadow = true;
+      g.add(post);
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.8, 0.12), bodyMat(0xe0a13a));
+      plate.position.set(8.5, 2.3, 8.5);
+      g.add(plate);
+      this.group.add(g);
+    }
   }
 }
