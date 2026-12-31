@@ -10,11 +10,11 @@ import { VEHICLE_ECONOMY, VEHICLE_SPECS, UPGRADE_KEYS, MAX_UPGRADE_LEVEL, applyU
 import { AIRCRAFT, AIRCRAFT_ECONOMY } from '../sim/aircraftCatalog';
 import { CHAMPIONSHIPS, seriesProgress } from '../sim/championships';
 import { ACHIEVEMENTS } from '../sim/achievements';
-import { EQUIPMENT_SHOP, PAINT_OPTIONS } from '../sim/progression';
+import { EQUIPMENT_SHOP, PAINT_OPTIONS, PROPERTIES } from '../sim/progression';
 import { EVENTS, DISCOVERIES, AIRFIELDS, ROADS, CONTRACTS, type EventDef } from '../sim/worldgen';
 import { tireName } from '../sim/surface';
 
-export type UIScreen = 'none' | 'menu' | 'garage' | 'hangar' | 'events' | 'map' | 'journal' | 'results' | 'licenses' | 'contracts' | 'settings' | 'championships' | 'achievements' | 'outfitter';
+export type UIScreen = 'none' | 'menu' | 'garage' | 'hangar' | 'events' | 'map' | 'journal' | 'results' | 'licenses' | 'contracts' | 'settings' | 'championships' | 'achievements' | 'outfitter' | 'properties' | 'saves';
 
 export interface UICallbacks {
   onResume(): void;
@@ -38,6 +38,14 @@ export interface UICallbacks {
   onToggleBenchmark(): void;
   onOpenSettings(): void;
   onWatchReplay(): void;
+  onBuyProperty(id: string): void;
+  onTravelProperty(id: string): void;
+  onShowSaves(): void;
+  onSaveNow(): void;
+  onExportSave(): void;
+  onImportSave(file: File): void;
+  onRestoreBackup(n: number): void;
+  onWipeSave(): void;
 }
 
 const PANEL_CSS = `
@@ -160,9 +168,10 @@ export class UI {
       ['Championships', 'Series progress', () => { this.renderChampionships(profile); }],
       ['Achievements', `${(profile.achievements ?? []).length} unlocked`, () => { this.renderAchievements(profile); }],
       ['Outfitter', 'Expedition equipment', () => { this.renderOutfitter(profile); }],
+      ['Properties', `${(profile.properties ?? []).length} owned · facilities & rent`, () => { this.renderProperties(profile); }],
       ['Settings', 'Quality · benchmark', () => { this.cb.onOpenSettings(); }],
       ['Audio', 'Toggle sound', () => this.cb.onToggleAudio()],
-      ['Save', 'Save now', () => this.cb.onQuitToMenu()],
+      ['Saves', 'Save · export · backups', () => { this.cb.onShowSaves(); }],
     ];
     for (const [t, d, fn] of items) {
       const r = this.row(p, `<div><div class="t">${t}</div><div class="d">${d}</div></div>`);
@@ -463,12 +472,81 @@ export class UI {
       ctx.strokeStyle = 'rgba(140,180,220,0.9)';
       ctx.strokeRect(px - 5, py - 2, 10, 4);
     }
+    // properties (bright when owned)
+    for (const prop of PROPERTIES) {
+      const owned = (profile.properties ?? []).includes(prop.id);
+      const [px, py] = toPx(prop.pos.x, prop.pos.z);
+      ctx.fillStyle = owned ? '#e0a13a' : 'rgba(224,161,58,0.35)';
+      ctx.beginPath();
+      ctx.moveTo(px, py - 5); ctx.lineTo(px + 4, py); ctx.lineTo(px, py + 5); ctx.lineTo(px - 4, py);
+      ctx.closePath(); ctx.fill();
+    }
     // player
     const [px, py] = toPx(profile.pos.x, profile.pos.z);
     ctx.fillStyle = '#fff';
     ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = '#e0a13a';
     ctx.beginPath(); ctx.arc(px, py, 8, 0, Math.PI * 2); ctx.stroke();
+  }
+
+  // ------------------------------------------------------------------ properties
+
+  renderProperties(profile: Profile): void {
+    this.show('properties');
+    const owned = profile.properties ?? [];
+    const p = this.panel('PROPERTIES', `₡${profile.credits.toLocaleString()} · ${(profile.rentBank ?? 0).toFixed(0)} ₡ rent waiting · visit a facility to collect`);
+    for (const def of PROPERTIES) {
+      const mine = owned.includes(def.id);
+      const r = this.row(p,
+        `<div><div class="t">${def.name}${mine ? ' <span style="color:#7fd070">· owned</span>' : ''}</div>` +
+        `<div class="d">${def.blurb} · repair −${Math.round(def.repairDiscount * 100)}% · rent ₡${def.rentPer10km}/10km</div></div>`);
+      if (mine) {
+        this.btn(r, 'Fast travel', () => this.cb.onTravelProperty(def.id));
+      } else {
+        this.btn(r, `Buy ₡${def.price.toLocaleString()}`, () => this.cb.onBuyProperty(def.id), profile.credits < def.price);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ saves
+
+  renderSaves(info: { savedAt: number | null; valid: boolean | null; backups: number; hasSave: boolean }): void {
+    this.show('saves');
+    const when = info.savedAt ? new Date(info.savedAt).toLocaleString() : 'never';
+    const p = this.panel('SAVE MANAGEMENT',
+      `${info.hasSave ? `last saved ${when}` : 'no save yet'} · ${info.backups} backup generation${info.backups === 1 ? '' : 's'}${info.valid === false ? ' · ⚠ current slot failed checksum (backups hold the good data)' : ''}`);
+    const actions = this.row(p, `<div><div class="t">Save now</div><div class="d">transactional write · previous save rotates to backup</div></div>`);
+    this.btn(actions, 'Save', () => this.cb.onSaveNow());
+
+    const io = this.row(p, `<div><div class="t">Export / import</div><div class="d">move progress between browsers or keep an offline copy</div></div>`);
+    this.btn(io, 'Export .json', () => this.cb.onExportSave());
+    const fileBtn = document.createElement('button');
+    fileBtn.className = 'ui-btn';
+    fileBtn.textContent = 'Import…';
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = '.json,application/json';
+    fileInput.style.display = 'none';
+    fileInput.onchange = () => {
+      const f = fileInput.files?.[0];
+      if (f) this.cb.onImportSave(f);
+    };
+    fileBtn.onclick = () => fileInput.click();
+    io.appendChild(fileBtn);
+    io.appendChild(fileInput);
+
+    const bHead = document.createElement('div');
+    bHead.className = 'ui-sub';
+    bHead.textContent = 'backup generations (1 = newest)';
+    bHead.style.marginTop = '10px';
+    p.appendChild(bHead);
+    for (let i = 1; i <= 3; i++) {
+      const n = i;
+      const r = this.row(p, `<div><div class="t">Backup ${i}</div><div class="d">restore replaces the current save — the pre-restore save rotates into the backups first</div></div>`);
+      this.btn(r, 'Restore', () => this.cb.onRestoreBackup(n), i > info.backups);
+    }
+    const wipe = this.row(p, `<div><div class="t">Wipe</div><div class="d">fresh Rookie profile — the old save still rotates into backup 1, so this is recoverable</div></div>`);
+    this.btn(wipe, 'Wipe save', () => this.cb.onWipeSave(), false, true);
   }
 
   // ------------------------------------------------------------------ journal

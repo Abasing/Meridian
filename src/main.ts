@@ -31,6 +31,14 @@ import { RaceSession, type RacerState } from './sim/racing';
 import { advanceChampionships, claimChampionship } from './sim/championships';
 import { evaluateAchievements } from './sim/achievements';
 import { repaintVehicle, buyEquipment, EQUIPMENT_SHOP } from './sim/progression';
+import {
+  buyProperty, collectPropertyRent, accruePropertyRent, PROPERTIES,
+} from './sim/progression';
+import { WildlifeSystem, FLOCK_COUNT, FLOCK_BIRDS, ANIMAL_CAP } from './sim/wildlife';
+import { AirTrafficSystem } from './sim/airTraffic';
+import { FormationLeader, FormationSession, evaluateFormationEvent, FORMATION_NEAR_M, FORMATION_FAR_M } from './sim/formation';
+import { WildlifeRenderer } from './render/wildlifeMesh';
+import { createAmbientPlane, type AmbientPlaneView } from './render/airTrafficMesh';
 import { startContract, tickContract, contractPayout, contractObjective, type ContractSession } from './sim/contracts';
 import { buildGateCourse, tickGateCourse, gateScore, makeLandingChallenge, scoreLanding, type GateCourse, type LandingChallenge } from './sim/flight';
 import { SaveManager } from './sim/save';
@@ -162,6 +170,19 @@ class Game {
   private wingmanView: AircraftView | null = null;
   private wingmanWeathering = makeWeatheringMaps(0x51ce3d1, 0.8);
 
+  // ambient wildlife + civilian air traffic (spec §4 world life)
+  private wildlife!: WildlifeSystem;
+  private wildlifeView!: WildlifeRenderer;
+  private airTraffic!: AirTrafficSystem;
+  private airTrafficViews: AmbientPlaneView[] = [];
+
+  // formation flight event (spec §3B)
+  private formationLeader: FormationLeader | null = null;
+  private formation = new FormationSession();
+  private formationView: AircraftView | null = null;
+  private formationEvent: EventDef | null = null;
+  private formationHud: HTMLDivElement | null = null;
+
   // expedition contracts + flight challenges
   private contract: ContractSession | null = null;
   private gateCourse: GateCourse | null = null;
@@ -193,6 +214,17 @@ class Game {
     this.smokeFx = new SmokeFx(this.rc.scene);
     for (const p of parkedCars(this.worldModel)) this.parked.push(p);
     this.crowd = new WalkingCrowd(this.worldModel, pedestrians(this.worldModel));
+    // ambient wildlife (birds over landmarks, ground animals that flee) +
+    // civilian aircraft living on the airfield network (spec §4)
+    this.wildlife = new WildlifeSystem(0x5171eedn, {
+      groundY: (x, z) => this.worldModel.terrainHeight(x, z),
+      biomeAt: (x, z) => (Math.hypot(x, z) < 1300 ? 'city' : 'wild'),
+    });
+    this.wildlife.setAnchorGround((x, z) => this.worldModel.terrainHeight(x, z));
+    this.wildlifeView = new WildlifeRenderer(this.rc.scene, FLOCK_COUNT * FLOCK_BIRDS, ANIMAL_CAP);
+    this.airTraffic = new AirTrafficSystem(0x41ed1eedn, {
+      groundY: (x, z) => this.worldModel.terrainHeight(x, z),
+    });
     this.weatherFx = new WeatherFx(this.rc.scene, this.rc.scene.fog as THREE.Fog);
     this.water = new WaterRenderer(this.rc.scene, 0, 612);
     this.water.buildRiver(this.worldModel);
@@ -374,6 +406,80 @@ class Game {
         this.resume();
         this.toggleReplay();
       },
+      onBuyProperty: (id) => {
+        const def = PROPERTIES.find((pr) => pr.id === id);
+        if (buyProperty(this.profile, id)) {
+          this.renderScreen();
+          this.flashToast(`${def?.name ?? 'Facility'} acquired — repair discount + rent active`);
+          void this.persist();
+        }
+      },
+      onTravelProperty: (id) => {
+        this.fastTravelProperty(id);
+      },
+      onShowSaves: () => {
+        this.screen = 'saves';
+        void this.renderSavesScreen();
+      },
+      onSaveNow: () => {
+        void this.persist().then(() => {
+          this.flashToast('Saved');
+          return this.renderSavesScreen();
+        });
+      },
+      onExportSave: () => {
+        const json = this.saves ? this.saves.exportJson(this.profile) : '';
+        const blob = new Blob([json], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `meridian-save-${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        this.flashToast('Save exported');
+      },
+      onImportSave: (file) => {
+        void file.text().then(async (text) => {
+          if (!this.saves) return;
+          const res = await this.saves.importJson(text);
+          if (!res.ok) {
+            this.flashToast(`Import failed: ${res.error}`);
+            return;
+          }
+          await this.reloadFromSaves();
+          this.flashToast('Save imported — progression restored');
+          void this.renderSavesScreen();
+        });
+      },
+      onRestoreBackup: (n) => {
+        void this.saves?.restoreBackup(n).then((p) => {
+          if (p) {
+            void this.reloadFromSaves();
+            this.flashToast(`Backup ${n} restored`);
+            void this.renderSavesScreen();
+          } else {
+            this.flashToast(`Backup ${n} is corrupt or missing`);
+          }
+        });
+      },
+      onWipeSave: () => {
+        void this.saves?.wipe().then(async () => {
+          await this.reloadFromSaves();
+          this.flashToast('Save wiped — fresh start (backup 1 keeps the old data)');
+          void this.renderSavesScreen();
+        });
+      },
+    });
+  }
+
+  private async renderSavesScreen(): Promise<void> {
+    if (!this.saves) return;
+    const info = await this.saves.currentInfo();
+    const backups = await this.saves.backupCount();
+    this.ui.renderSaves({
+      savedAt: info?.savedAt ?? null,
+      valid: info ? info.valid : null,
+      backups,
+      hasSave: !!info,
     });
   }
 
@@ -413,6 +519,8 @@ class Game {
     else if (this.screen === 'championships') this.ui.renderChampionships(this.profile);
     else if (this.screen === 'achievements') this.ui.renderAchievements(this.profile);
     else if (this.screen === 'outfitter') this.ui.renderOutfitter(this.profile);
+    else if (this.screen === 'properties') this.ui.renderProperties(this.profile);
+    else if (this.screen === 'saves') void this.renderSavesScreen();
     else if (this.screen === 'settings') this.ui.renderSettings(this.quality);
   }
 
@@ -479,6 +587,8 @@ class Game {
       this.flashToast('Land first (X only works on the ground).');
       return;
     }
+    // leaving the aircraft mid-event ends it with the current score
+    if (this.formationEvent) this.finishFormationEvent();
     this.profile.pos = { x: p.x, z: p.z };
     this.rc.scene.remove(this.aircraftView.root);
     this.aircraftView.dispose();
@@ -657,6 +767,7 @@ class Game {
     if (!road) return;
     this.flightEvent = event;
     this.resume();
+    if (event.formation) { this.startFormationEvent(event); return; }
     if (event.id === 'intl_landing') {
       const af = AIRFIELDS[0];
       this.landing = makeLandingChallenge({ x: af.center.x, z: af.center.y });
@@ -1046,6 +1157,8 @@ class Game {
         wind: { speedMs: this.aircraft.telemetry.airspeedKmh / 3.6, weatherWindMs: this.weather.params.windSpeed },
       });
       this.aircraftPropAngle += (this.aircraft.cfg.jet ? 30 : 40 + this.aircraftThrottle * 120) * frameDt;
+      // formation flight challenge (leader runs its course while you hold the band)
+      if (this.formationEvent) this.tickFormation(frameDt);
       // replay ring buffer works in the air too
       this.profile.playtimeS += frameDt;
       {
@@ -1153,6 +1266,30 @@ class Game {
         }
       }
       void this.saves?.maybeAutosave(this.profile, this.profile.playtimeS);
+    }
+
+    // ambient world life (all modes): wildlife + civilian air traffic +
+    // property rent economy — runs every unpaused frame
+    if (!paused) {
+      const ap = this.activePlayerPos();
+      const aglPlayer = ap.y - this.worldModel.terrainHeight(ap.x, ap.z);
+      this.wildlife.update(frameDt, {
+        x: ap.x, y: ap.y, z: ap.z,
+        airborne: this.mode === 'fly' && aglPlayer > 8,
+        fast: this.mode === 'drive' && this.car.telemetry.speedKmh > 40,
+      });
+      this.wildlifeView.update(this.wildlife.flocks(), this.wildlife.animals());
+      this.airTraffic.update(frameDt);
+      this.syncAirTrafficViews();
+      if (this.mode === 'drive') {
+        // property rent: accrues with distance, collected by visiting
+        accruePropertyRent(this.profile, (this.car.telemetry.speedKmh * frameDt) / 3600);
+        const rent = collectPropertyRent(this.profile, ap.x, ap.z);
+        if (rent > 0) {
+          this.flashToast(`Rent collected: +₡${rent.toLocaleString()}`);
+          void this.persist();
+        }
+      }
     }
 
     // drive-mode gameplay: race session, wear, tracks, contracts, drift, economy
@@ -1405,8 +1542,7 @@ class Game {
     this.updateHud(frameDt, cp2);
   };
 
-  private tickWingman(dt: number): void {
-    const listenerPos = this.mode === 'fly' && this.aircraft
+  private tickWingman(dt: number): void {    const listenerPos = this.mode === 'fly' && this.aircraft
       ? this.aircraft.position
       : this.car.position;
     const listener = new THREE.Vector3(listenerPos.x, listenerPos.y, listenerPos.z);
@@ -1464,6 +1600,163 @@ class Game {
       { x: wm.vel.x, y: 0, z: wm.vel.z },
       0.85,
     );
+  }
+
+  /** Position of whatever the player currently controls (car / plane / feet). */
+  private activePlayerPos(): { x: number; y: number; z: number } {
+    if (this.mode === 'foot' && this.foot) return this.foot.position;
+    if (this.mode === 'fly' && this.aircraft) return this.aircraft.position;
+    return this.car.position;
+  }
+
+  /** Keep the pooled civilian-plane views in sync with the sim state. */
+  private syncAirTrafficViews(): void {
+    const planes = this.airTraffic.active();
+    for (let i = 0; i < planes.length; i++) {
+      let view = this.airTrafficViews[i];
+      if (!view) {
+        view = createAmbientPlane(planes[i].kind);
+        this.airTrafficViews.push(view);
+        this.rc.scene.add(view.root);
+      }
+      view.update(planes[i]);
+    }
+    for (let i = planes.length; i < this.airTrafficViews.length; i++) {
+      this.airTrafficViews[i].root.visible = false;
+    }
+    for (let i = 0; i < planes.length; i++) this.airTrafficViews[i].root.visible = true;
+  }
+
+  // ------------------------------------------------------------ properties
+
+  /** Map-screen fast travel to an owned facility. */
+  private fastTravelProperty(id: string): void {
+    const def = PROPERTIES.find((pr) => pr.id === id);
+    if (!def || !this.profile.properties.includes(id)) return;
+    const h = this.worldModel.terrainHeight(def.pos.x, def.pos.z);
+    if (this.mode === 'fly') this.exitFlyMode();
+    this.spawnFromProfile({ x: def.pos.x, y: h + 1.2, z: def.pos.z, heading: 0 });
+    this.resume();
+    this.flashToast(`Arrived at ${def.name}. Rent collects while you're here.`);
+  }
+
+  /** Re-load the profile from the save store (import / restore / wipe). */
+  private async reloadFromSaves(): Promise<void> {
+    const loaded = await this.saves?.load();
+    this.profile = loaded?.profile ?? freshProfile();
+    this.worldTimeH = this.profile.worldTimeH;
+    if (this.mode === 'fly') this.exitFlyMode();
+    this.spawnFromProfile();
+    this.resume();
+  }
+
+  // ---------------------------------------------------- formation flight
+
+  private startFormationEvent(event: EventDef): void {
+    const road = this.worldModel.roads.get(event.routeId);
+    if (!road) return;
+    this.formationEvent = event;
+    // leader path: Meridian Intl threshold → along the route spine at a
+    // fixed AGL band, sampled across ~70% of the route
+    const af = AIRFIELDS[0];
+    const dirX = Math.sin(af.heading), dirZ = Math.cos(af.heading);
+    const elevAf = this.worldModel.terrainHeight(af.center.x, af.center.y);
+    const path: Array<{ x: number; y: number; z: number }> = [{
+      x: af.center.x + dirX * (af.lengthM / 2 + 350),
+      y: elevAf + 40,
+      z: af.center.y + dirZ * (af.lengthM / 2 + 350),
+    }];
+    const n = 14;
+    for (let i = 1; i <= n; i++) {
+      const s = (road.spline.length * i) / n * 0.7;
+      const p = road.spline.pointAt(s);
+      const spacing = road.spline.length / Math.max(1, road.spline.sampleCount - 1);
+      const elev = road.elev[Math.min(road.elev.length - 1, Math.round(s / spacing))];
+      path.push({ x: p.x, y: Math.max(elev + 110, elevAf + 60 + i * 8), z: p.y });
+    }
+    this.formationLeader = new FormationLeader(path, 92);
+    this.formation.begin(event.durationS ?? 100);
+    // the leader flies the flagship jet; it shares the wingman's weathering
+    if (!this.formationView) {
+      this.formationView = createAircraftView(ZENITH_FX, 0x9aa2ad, this.wingmanWeathering);
+      this.rc.scene.add(this.formationView.root);
+    }
+    this.formationView.root.visible = true;
+    this.enterFlyMode('vanguard_t2');
+    this.showFormationHud();
+    this.flashToast(`${event.name}: stay ${FORMATION_NEAR_M}–${FORMATION_FAR_M} m off the leader. Streak builds score.`);
+  }
+
+  private showFormationHud(): void {
+    if (!this.formationHud) {
+      this.formationHud = document.createElement('div');
+      this.formationHud.style.cssText = 'position:fixed;top:130px;left:50%;transform:translateX(-50%);z-index:14;color:#e8e6e0;background:rgba(12,15,20,0.8);border:1px solid rgba(255,255,255,0.1);padding:6px 16px;border-radius:6px;font-size:12px;letter-spacing:0.1em';
+      document.body.appendChild(this.formationHud);
+    }
+    this.formationHud.style.display = 'block';
+  }
+
+  private tickFormation(frameDt: number): void {
+    if (!this.formationLeader || !this.formationEvent) return;
+    const leader = this.formationLeader;
+    leader.update(frameDt);
+    if (this.formationView && leader.pose) {
+      const p = leader.pose;
+      // yaw=atan2(dx,dz) matches the sim's convention; convert to view quat
+      const e = new THREE.Euler(-p.pitch, p.yaw, p.bank, 'YXZ');
+      const q = new THREE.Quaternion().setFromEuler(e);
+      this.formationView.update(p.x, p.y, p.z, q.x, q.y, q.z, q.w, 0, 1);
+    }
+    const ap = this.aircraft ? this.aircraft.position : null;
+    if (ap) {
+      const tick = this.formation.update(frameDt, ap.x, ap.y, ap.z, leader.pose);
+      if (this.formationHud) {
+        const mm = Math.floor(tick.timeLeftS / 60);
+        const ss = Math.floor(tick.timeLeftS % 60);
+        this.formationHud.textContent =
+          `FORMATION ${Math.round(tick.distM)}m ${tick.inBand ? '· IN BAND' : '· out'} · streak ×${tick.streak.toFixed(2)} · ${Math.round(tick.score)} pts · ${mm}:${String(ss).padStart(2, '0')}`;
+        this.formationHud.style.borderColor = tick.inBand ? 'rgba(127,208,112,0.6)' : 'rgba(208,96,80,0.5)';
+      }
+      if (tick.done || leader.done) this.finishFormationEvent();
+    }
+  }
+
+  private finishFormationEvent(): void {
+    const event = this.formationEvent;
+    if (!event) return;
+    this.formationEvent = null;
+    if (this.formationHud) this.formationHud.style.display = 'none';
+    if (this.formationView) this.formationView.root.visible = false;
+    this.formationLeader = null;
+    const res = evaluateFormationEvent(this.formation, event.targetScore ?? 3000);
+    if (res.passed) {
+      const credits = Math.round(res.score * 0.55 * (event.rewardTier >= 4 ? 1.25 : 1));
+      const xp = Math.round(res.score / 8);
+      this.profile.credits += credits;
+      addXp(this.profile, 'air', xp);
+      addReputation(this.profile, 'pilot', Math.round(xp * 0.6));
+      applyWear(this.profile.vehicles[this.profile.activeVehicle], 4, 1.2);
+      void this.persist();
+      const prev = this.profile.records[event.id];
+      const score = Math.round(res.score);
+      const newRecord = !prev || score > prev.bestTimeMs;
+      if (newRecord) this.profile.records[event.id] = { bestTimeMs: score, bestPos: 1 };
+      this.ui.renderResults({
+        eventName: event.name,
+        position: 1, total: 2, timeMs: Math.round((event.durationS ?? 100) * 1000),
+        credits, xp, rep: Math.round(xp * 0.6),
+        newRecord,
+        scoreLine: `${score} pts · target ${event.targetScore} · grade ${res.grade} · PASSED`,
+      });
+    } else {
+      this.ui.renderResults({
+        eventName: event.name,
+        position: 0, total: 2, timeMs: Math.round((event.durationS ?? 100) * 1000),
+        credits: 0, xp: 0, rep: 0, newRecord: false,
+        scoreLine: `${Math.round(res.score)} pts · target ${event.targetScore} · grade ${res.grade} · FAILED — hold the band to score`,
+      });
+    }
+    this.screen = 'results';
   }
 
   private updateHud(frameDt: number, pos: { x: number; y: number; z: number }): void {
