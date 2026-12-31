@@ -122,3 +122,56 @@ Both engines flipped under deliberately naive tuning — a genuine finding that 
 ### Session 3 verification metrics (SwiftShader, 1280×577)
 - Benchmark HUD: 157 draw calls / 231k tris / 19 programs / physics 0.5 ms / 27 bodies / 342 chunks / 24 traffic / 51 MB js heap / 10 fps (GPU-bound software raster).
 - Flagship LOD0: 219,464 tris; LOD1/LOD2 present (THREE.LOD 0/32/85m).
+
+## Session 18 additions (2026-12-31 — "use established libraries" audit)
+
+### librecorsa/librecorsa — INSPECTED (docs + repo, not imported)
+- **What it is**: a complete open-source browser RACING SIM (500 Hz 6-DOF
+  physics, thermal tyres, 29 circuits, online multiplayer), TypeScript +
+  Next.js/React + Three.js front, Rust WASM sim back. NOT a library
+  collection — its physics (`crates/lc-math`, `lc-sim`, `lc-ai`) is fused to
+  its own game loop and vehicle set; its "graphics" is ordinary Three.js
+  usage, not an exported rendering library.
+- **License: AGPL-3.0-or-later** (switched from MIT 2026-11-15), models/audio
+  separately non-commercial, "Powered by LibreCorsa" attribution required.
+  **ADOPTING ANY OF ITS CODE WOULD FORCE ALL OF MERIDIAN TO AGPL-3.0.**
+  Decision: inspect for techniques, never import code/assets.
+- **Technique notes worth mining** (source: their docs/ARCHITECTURE.md,
+  verified quotes): 500 Hz fixed 2 ms steps with four 2 kHz sub-steps inside
+  each (we run 120 Hz — a possible fidelity upgrade for the tyre/suspension
+  model only, not a wholesale swap); deterministic math with pinned state
+  digests asserted in CI (matches our Rng/worldgen determinism tests);
+  water-as-film-depth wet weather model (ours already does surface wetness);
+  adaptive quality stepping down mid-session without touching saved settings
+  (matches our presets); frame-pacer that only skips draws (matches our
+  accumulator loop); meshopt + KTX2 for GLBs (flagged for the flagship
+  asset pipeline); car LOD simplification in a worker.
+
+### From-scratch audit — where established libraries now cover us
+| Hand-rolled | Established replacement | Decision |
+|---|---|---|
+| 3 custom geometry mergers (props ×2, wildlifeMesh) | `three/addons/utils/BufferGeometryUtils.js mergeGeometries` | **ADOPTED** (session 18) — deleted the hand-rolled copies |
+| ACES-only post pipeline (no bloom/DoF) | `postprocessing` (vanruesc, Zlib, pinned 6.39.6 since session 2 research) | **ADOPTED** (session 18) — HDR half-float composer: Bloom, DoF (focus tracks the player), Vignette, SMAA (ultra), ACES ToneMappingEffect; SwiftShader keeps direct render (GLSL3 guard) |
+| single 2048 shadow map | `three/examples/jsm/csm/CSM.js` | **ADOPTED** (session 18) — 4 cascades on hardware / 2×1024 on SwiftShader; chained with the terrain cloud-shadow injection; lightDirection convention bug found + fixed (light travels DOWN: negate the toward-sun vector) |
+| simplex-noise dep installed, unused | — | **REMOVED** — worldgen's deterministic value-noise is load-bearing (roads/regions/lake levels are tuned to it); swapping would silently regenerate the world for zero gameplay gain |
+| jolt-physics in `dependencies` | — | moved to devDependencies (session-1 benchmark scripts only; Rapier is the chosen backend) |
+| custom Vec2/Vec3/Spline/Rng (sim/math.ts) | three has Vector/CatmullRomCurve3 | **KEEP custom** — deliberate engine-agnostic pure-TS sim layer (tests run without three; determinism asserted); documented architecture, not an oversight |
+| procedural engine/footstep/chirp audio | Web Audio primitives; engine-sound-synth (MIT) technique reference already adopted (Doppler) | **KEEP** — no maintained library covers RPM-driven synthesis; platform APIs are the established base |
+| wildlife/traffic/formation/contracts sims | — | **KEEP** — gameplay logic, not infrastructure; no library provides an open-world motorsport economy |
+| make-icons.mjs PNG encoder | pngjs | **KEEP** — one-time dev script, zero-dep by design |
+
+### CSM integration record (session 18)
+- `setupMaterial` REPLACES `material.onBeforeCompile` (verified in the
+  installed r171 source) → our wrapper re-chains: CSM patch first, then any
+  pre-existing injection (terrain cloud shadows edit different chunks —
+  compatible).
+- `injectInclude()` globally replaces `lights_fragment_begin` — guarded by
+  `USE_CSM`, so unregistered materials compile fine BUT would accumulate all
+  four cascade lights → every lit material MUST be registered; dynamic spawns
+  (vehicles/aircraft/AI/wingman/civilian planes) register on creation.
+- Constructor options differ from docs: no `lightColor`/`fade` keys (r171) —
+  colors set per-light; fade set post-construction.
+- **Verified**: pixel-diff between shadows-on/off at identical pose/time = 166,389
+  px (18% of frame, avg Δ89) → the cascade shadow field demonstrably renders;
+  midday exposure matches the pre-CSM reference; E2E PASS (boot/drive/
+  flagship/takeoff/formation) on the 2-cascade software path.
