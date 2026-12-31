@@ -5,6 +5,7 @@
 // objects. Placement rejects roads, city cores, steep slopes and water.
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { WorldModel, DISCOVERIES, AIRFIELDS, SEA_LEVEL } from '../sim/worldgen';
 import { PROPERTIES } from '../sim/progression';
 import { Rng } from '../sim/math';
@@ -42,36 +43,6 @@ function makeTreeImpostorTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
-}
-
-/** Merge two geometries without extra deps (position/normal/uv only). */
-function mergeGeomsStatic(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  let vCount = 0, iCount = 0;
-  for (const g of geoms) { vCount += g.getAttribute('position').count; iCount += g.getIndex()!.count; }
-  const pos = new Float32Array(vCount * 3);
-  const norm = new Float32Array(vCount * 3);
-  const uv = new Float32Array(vCount * 2);
-  const idx = new Uint32Array(iCount);
-  let vo = 0, io = 0;
-  for (const g of geoms) {
-    const p = g.getAttribute('position') as THREE.BufferAttribute;
-    const n = g.getAttribute('normal') as THREE.BufferAttribute;
-    const u = g.getAttribute('uv') as THREE.BufferAttribute;
-    pos.set(p.array as Float32Array, vo * 3);
-    norm.set(n.array as Float32Array, vo * 3);
-    uv.set(u.array as Float32Array, vo * 2);
-    const gi = g.getIndex()!;
-    for (let i = 0; i < gi.count; i++) idx[io + i] = gi.getX(i) + vo;
-    vo += p.count; io += gi.count;
-    g.dispose();
-  }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  out.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
-  out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  out.setIndex(new THREE.BufferAttribute(idx, 1));
-  out.computeBoundingSphere();
-  return out;
 }
 
 const CITY_RADIUS = 1150;
@@ -277,7 +248,7 @@ export class PropsWorld {
     quadA.translate(0, 3.7, 0);
     const quadB = quadA.clone();
     quadB.rotateY(Math.PI / 2);
-    const impostorGeom = mergeGeomsStatic([quadA, quadB]);
+    const impostorGeom = mergeGeometries([quadA, quadB]);
     const impostorMat = new THREE.MeshBasicMaterial({
       map: makeTreeImpostorTexture(),
       transparent: false,
@@ -395,7 +366,8 @@ export class PropsWorld {
       }
       geoms.push(g);
     }
-    const merged = PropsWorld.mergeGeometries(geoms);
+    const merged = mergeGeometries(geoms);
+    for (const g of geoms) g.dispose();
     if (merged) {
       // per-building color via vertex colors
       const count = merged.getAttribute('position').count;
@@ -558,37 +530,6 @@ export class PropsWorld {
       this.group.add(mesh);
       this.occluderList.push(mesh);
     }
-  }
-
-  /** Minimal geometry merge (positions/normals/uvs/index) — avoids importing BufferGeometryUtils. */
-  static mergeGeometries(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry | null {
-    if (!geoms.length) return null;
-    let vCount = 0, iCount = 0;
-    for (const g of geoms) { vCount += g.getAttribute('position').count; iCount += g.getIndex()!.count; }
-    const pos = new Float32Array(vCount * 3);
-    const norm = new Float32Array(vCount * 3);
-    const uv = new Float32Array(vCount * 2);
-    const idx = new Uint32Array(iCount);
-    let vo = 0, io = 0;
-    for (const g of geoms) {
-      const p = g.getAttribute('position') as THREE.BufferAttribute;
-      const n = g.getAttribute('normal') as THREE.BufferAttribute;
-      const u = g.getAttribute('uv') as THREE.BufferAttribute;
-      pos.set(p.array as Float32Array, vo * 3);
-      norm.set(n.array as Float32Array, vo * 3);
-      uv.set(u.array as Float32Array, vo * 2);
-      const gi = g.getIndex()!;
-      for (let i = 0; i < gi.count; i++) idx[io + i] = gi.getX(i) + vo;
-      vo += p.count; io += gi.count;
-      g.dispose();
-    }
-    const out = new THREE.BufferGeometry();
-    out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    out.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
-    out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    out.setIndex(new THREE.BufferAttribute(idx, 1));
-    out.computeBoundingSphere();
-    return out;
   }
 
   /** Night mode: building windows light up (real mesh + impostors). */

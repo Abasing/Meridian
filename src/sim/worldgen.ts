@@ -253,6 +253,10 @@ export interface ContractDef {
   pay: number;
   xp: number;
   description: string;
+  /** expedition contracts: visit in order; from/to are the first/last legs */
+  waypoints?: Array<{ x: number; z: number }>;
+  /** true for procedurally generated daily contracts */
+  daily?: boolean;
 }
 
 function v(x: number, z: number): Vec2 { return new Vec2(x, z); }

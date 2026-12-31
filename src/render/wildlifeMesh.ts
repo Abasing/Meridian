@@ -5,6 +5,7 @@
 // from the sim state; zero per-frame allocations.
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Flock, Animal } from '../sim/wildlife';
 
 const BIRD_MAT = new THREE.MeshStandardMaterial({ color: 0x2c2f33, roughness: 0.9 });
@@ -14,29 +15,12 @@ const HARE_COLOR = new THREE.Color(0x8d8477);
 
 function birdGeometry(): THREE.BufferGeometry {
   // merged body + V wings; wing tips move via aPhase in the vertex shader
-  const body = new THREE.BoxGeometry(0.16, 0.12, 0.5);
   const wing = new THREE.BoxGeometry(1.1, 0.03, 0.26);
-  wing.translate(0, 0, 0);
-  const parts = [body, wing.clone().translate(0.6, 0.06, 0.05), wing.clone().translate(-0.6, 0.06, 0.05)];
-  // manual merge (keep zero-dep: concat attributes of equal layout)
-  const total = parts.reduce((a, g) => a + g.getAttribute('position').count, 0);
-  const pos = new Float32Array(total * 3);
-  const nor = new Float32Array(total * 3);
-  const idx: number[] = [];
-  let vo = 0, io = 0;
-  for (const g of parts) {
-    pos.set(g.getAttribute('position').array as Float32Array, vo * 3);
-    nor.set(g.getAttribute('normal').array as Float32Array, vo * 3);
-    const gi = g.getIndex()!;
-    for (let i = 0; i < gi.count; i++) idx.push(gi.getX(i) + vo);
-    vo += g.getAttribute('position').count;
-    io += gi.count;
-  }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  out.setIndex(idx);
-  return out;
+  return mergeGeometries([
+    new THREE.BoxGeometry(0.16, 0.12, 0.5),
+    wing.clone().translate(0.6, 0.06, 0.05),
+    wing.clone().translate(-0.6, 0.06, 0.05),
+  ])!;
 }
 
 function animalGeometry(): THREE.BufferGeometry {
@@ -53,23 +37,7 @@ function animalGeometry(): THREE.BufferGeometry {
     leg.translate(lx, 0.28, lz);
     parts.push(leg);
   }
-  const total = parts.reduce((a, g) => a + g.getAttribute('position').count, 0);
-  const pos = new Float32Array(total * 3);
-  const nor = new Float32Array(total * 3);
-  const idx: number[] = [];
-  let vo = 0;
-  for (const g of parts) {
-    pos.set(g.getAttribute('position').array as Float32Array, vo * 3);
-    nor.set(g.getAttribute('normal').array as Float32Array, vo * 3);
-    const gi = g.getIndex()!;
-    for (let i = 0; i < gi.count; i++) idx.push(gi.getX(i) + vo);
-    vo += g.getAttribute('position').count;
-  }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  out.setIndex(idx);
-  return out;
+  return mergeGeometries(parts)!;
 }
 
 function injectSwing(mat: THREE.Material, mode: 'bird' | 'leg'): void {

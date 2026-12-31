@@ -40,6 +40,7 @@ import { FormationLeader, FormationSession, evaluateFormationEvent, FORMATION_NE
 import { WildlifeRenderer } from './render/wildlifeMesh';
 import { createAmbientPlane, type AmbientPlaneView } from './render/airTrafficMesh';
 import { HiZOccluder } from './render/occlusion';
+import { createPostFx, tierForQuality, type PostFx } from './render/postfx';
 import { startContract, tickContract, contractPayout, contractObjective, type ContractSession } from './sim/contracts';
 import { buildGateCourse, tickGateCourse, gateScore, makeLandingChallenge, scoreLanding, type GateCourse, type LandingChallenge } from './sim/flight';
 import { SaveManager } from './sim/save';
@@ -181,6 +182,10 @@ class Game {
   private hiz: HiZOccluder | null = null;
   private hizChunkRegen = 0;
 
+  // post-processing composer (established `postprocessing` lib; null on
+  // software rasterizers which get the verified direct-render path)
+  private postfx: PostFx | null = null;
+
   // formation flight event (spec §3B)
   private formationLeader: FormationLeader | null = null;
   private formation = new FormationSession();
@@ -250,6 +255,9 @@ class Game {
 
     // --- quality: persisted settings -> renderer/clouds/particles/vegetation
     this.quality = loadQuality(await loadQualityFrom(this.saves));
+    // post-processing composer (real GPUs only — SwiftShader keeps direct render)
+    this.postfx = createPostFx(this.rc.renderer, this.rc.scene, this.rc.camera);
+    if (this.postfx) this.postfx.setTier(tierForQuality(this.quality.pixelRatio));
     this.clouds = new CloudLayer(this.rc.scene, { steps: this.quality.cloudSteps, segments: 48 }, this.rc.renderer);
     // terrain shares the cloud uniforms -> moving cloud shadows align with the sky
     this.terrain.enableCloudShadows(this.clouds.coverageUniform, this.clouds.windUniform);
@@ -494,6 +502,7 @@ class Game {
 
   private applyAndPersistQuality(): void {
     if (!this.rc) return;
+    if (this.postfx) this.postfx.setTier(tierForQuality(this.quality.pixelRatio));
     applyQuality(this.quality, {
       rc: this.rc,
       clouds: this.clouds,
@@ -1540,7 +1549,16 @@ class Game {
     }
     // far-city impostor swap + billboard update
     this.props.updateCityImpostors(this.rc.camera.position.x, this.rc.camera.position.z);
-    this.rc.renderer.render(this.rc.scene, this.rc.camera);
+    if (this.postfx) {
+      // DoF focus tracks whatever the player controls
+      const fp = this.activePlayerPos();
+      const cam = this.rc.camera;
+      const d = Math.hypot(fp.x - cam.position.x, fp.y - cam.position.y, fp.z - cam.position.z);
+      this.postfx.setFocusDistance((d - cam.near) / Math.max(1, cam.far - cam.near));
+      this.postfx.render(frameDt);
+    } else {
+      this.rc.renderer.render(this.rc.scene, this.rc.camera);
+    }
 
     // photo capture must happen in the same frame as the render (no
     // preserveDrawingBuffer) — canvas would read back blank otherwise
