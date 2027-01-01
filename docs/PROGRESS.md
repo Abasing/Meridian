@@ -97,6 +97,20 @@ Newest first. Keep concise. Push with code.
   pushes. Real-GPU perf sweep remains the only open item (SwiftShader
   here is ~10x slow-mo; benchmark HUD is the tool).
 
+## 2027-01-01 — Session 19 (HF dataset quality pass rebased onto upstream 16-18)
+
+- Synced to upstream sessions 16-18 (CSM four-cascaded shadows, postprocessing
+  composer, dynamic daily contracts, multi-stop expeditions, HiZ occlusion,
+  formation flight E2E). 210/210 tests upstream.
+- Visual-quality commit rebased on top: props.ts conflict resolved (upstream's
+  BufferGeometryUtils mergeGeometries kept; my grass system switched to it).
+  E2E PASS on merged state (hiz: 11 occluded of 51).
+- HF dataset learnings (docs/HF_DATASET_LEARNINGS.md) now live in main: the
+  vertex-color linear-space fix + PMREM environment are the two changes that
+  killed the washout.
+- Push retried after a transient network failure; docs commit folded into this
+  session's wrap (progress note + code travel as one push).
+
 ## 2026-12-31 — Session 16 (career completion: the spec's last missing systems)
 
 - **Championship series** (spec: "championships"): 3 series (Circuit, Rally
