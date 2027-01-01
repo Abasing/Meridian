@@ -9,6 +9,7 @@ export interface WeatheringMaps {
   map: Texture;
 }
 
+import * as THREE from 'three';
 import { CanvasTexture, RepeatWrapping, type Texture } from 'three';
 import { Rng } from '../sim/math';
 
@@ -93,6 +94,7 @@ export function makeWeatheringMaps(seed: number, intensity: number): WeatheringM
   ctx.fillRect(0, H * 0.6, W, H * 0.4);
 
   const rough = new CanvasTexture(c);
+  // roughness maps are data — keep linear (default NoColorSpace is correct)
   rough.wrapS = rough.wrapT = RepeatWrapping;
 
   // albedo overlay: same canvas but desaturated + darker (multiply layer)
@@ -104,6 +106,8 @@ export function makeWeatheringMaps(seed: number, intensity: number): WeatheringM
   ctx2.globalAlpha = 0.55;
   ctx2.drawImage(c, 0, 0);
   const map = new CanvasTexture(c2);
+  // albedo overlay — must be flagged sRGB or it darkens under color management
+  map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = map.wrapT = RepeatWrapping;
 
   return { roughnessMap: rough, map };

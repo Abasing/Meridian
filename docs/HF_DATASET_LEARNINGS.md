@@ -48,3 +48,19 @@ When hand-writing vertex colors or non-THREE.Color color data, ALWAYS convert
 sRGB→linear (pow 2.2 or THREE.Color.setRGB(...,SRGBColorSpace)). Reference
 scenes never hit this because they build colors via new THREE.Color(0x...),
 which applies color management automatically.
+
+## GLB-Assets finding (session 20)
+
+ccore/ThreeJS-3D-GLB-Assets contains NO .glb binaries on main — the "GLB
+export" is assistant-generated Three.js code (HTML + GLTFExporter snippets)
+that models fantasy/RPG props (goblins, dragons, potions, carts). No vehicles.
+Value: study the modeling code (symmetry mirroring, primitive-stacking with
+bevels, vertex-color palettes) as reference for our flagship mesh. The ready
+meshes live elsewhere (mint.gg CC0 jets — provenance check per model).
+
+## Weathering colorSpace (session 20)
+
+CanvasTexture used as an albedo overlay (`map`) must set
+`colorSpace = SRGBColorSpace` — the default NoColorSpace made the weathering
+overlay darken under ACES color management. Roughness maps stay linear
+(default) — correct as-is.
