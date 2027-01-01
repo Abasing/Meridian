@@ -1918,7 +1918,8 @@ game.start(document.querySelector<HTMLCanvasElement>('#app')!);
 // Offline PWA: register the service worker in production builds only.
 // The game never calls the network at runtime; the SW makes first-load
 // assets available after the connection is gone.
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+if (import.meta.env.PROD && 'serviceWorker' in navigator
+    && !location.protocol.startsWith('file')) { // no SW on file:// — skipped
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(() => {
       /* offline-first is best-effort; the game still runs without the SW */

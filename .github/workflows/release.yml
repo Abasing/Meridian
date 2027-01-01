@@ -24,20 +24,31 @@ jobs:
       - run: npm ci
       - run: npx vitest run
       - run: npm run build
+      - name: Build the single-file offline HTML (double-click to play)
+        run: npm run build:single
       - name: Zip the distributable
         run: |
+          cp dist/index.html meridian-offline.html
           cd dist
           zip -r ../meridian-web-${GITHUB_REF_NAME}.zip .
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          files: meridian-web-*.zip
+          files: |
+            meridian-web-*.zip
+            meridian-offline.html
           body: |
             MERIDIAN — offline web build (${{ github.ref_name }})
 
-            **Play:** unzip and serve the folder (`npx serve` or any static host),
-            or open `index.html` via a local server. Progress persists in
-            IndexedDB on your machine — fully offline, no accounts.
+            **Play two ways:**
+            1. `meridian-offline.html` — download this single file and
+               double-click it. Everything (code, physics, saves) is inside.
+            2. `meridian-web-*.zip` — unzip and serve the folder
+               (`npx serve` or any static host).
+
+            Progress persists in IndexedDB on your machine — fully offline,
+            no accounts. (Note: on `file://` some browsers keep IndexedDB
+            per-file; the served folder option has the most robust saves.)
 
             Tested: ${{ github.sha }}
           generate_release_notes: true

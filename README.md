@@ -4,7 +4,11 @@
 
 An original single-player, offline-first open-world motorsport RPG built with **Three.js + TypeScript**.
 
-**Play now: [abasing.github.io/Meridian](https://abasing.github.io/Meridian/)** — or grab the offline build zip from [Releases](https://github.com/Abasing/Meridian/releases) (unzip, serve, play; saves live in your browser's IndexedDB).
+**Play now: [abasing.github.io/Meridian](https://abasing.github.io/Meridian/)** — or from [Releases](https://github.com/Abasing/Meridian/releases):
+- `meridian-offline.html` — **download and double-click it**. The whole game is
+  in that one file (runs from `file://`, no server needed).
+- `meridian-web-*.zip` — unzip and serve the folder (`npx serve` or any static
+  host) for the most robust save storage.
 
 Three interconnected careers share one world, one economy, one save:
 
