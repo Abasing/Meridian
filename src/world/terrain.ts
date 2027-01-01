@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { WorldModel } from '../sim/worldgen';
-import { smoothStep } from '../sim/math';
+import { smoothStep, valueNoise2D } from '../sim/math';
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 import { SurfaceType } from '../sim/surface';
@@ -19,18 +19,20 @@ const LOD2_RADIUS = 10;
 const PHYSICS_RADIUS = 2; // chunks with heightfield colliders
 
 // surface -> vertex color
+// Saturation tuned against the HF reference scenes (ccore/ThreeJS-3D-Scenes):
+// richer mid-tones, darker asphalt/plaza so the sun does not blow them out.
 const SURFACE_COLORS: Record<number, [number, number, number]> = {
-  [SurfaceType.DryAsphalt]: [0.30, 0.31, 0.33],
-  [SurfaceType.WetAsphalt]: [0.22, 0.23, 0.25],
-  [SurfaceType.Gravel]: [0.48, 0.44, 0.38],
-  [SurfaceType.Dirt]: [0.40, 0.31, 0.22],
-  [SurfaceType.Mud]: [0.30, 0.24, 0.16],
-  [SurfaceType.Sand]: [0.82, 0.72, 0.52],
-  [SurfaceType.Grass]: [0.32, 0.45, 0.24],
-  [SurfaceType.FreshSnow]: [0.93, 0.95, 0.98],
-  [SurfaceType.PackedSnow]: [0.82, 0.86, 0.92],
-  [SurfaceType.Ice]: [0.72, 0.84, 0.94],
-  [SurfaceType.Concrete]: [0.55, 0.55, 0.54],
+  [SurfaceType.DryAsphalt]: [0.23, 0.24, 0.26],
+  [SurfaceType.WetAsphalt]: [0.16, 0.17, 0.19],
+  [SurfaceType.Gravel]: [0.42, 0.37, 0.30],
+  [SurfaceType.Dirt]: [0.34, 0.25, 0.16],
+  [SurfaceType.Mud]: [0.24, 0.18, 0.12],
+  [SurfaceType.Sand]: [0.78, 0.65, 0.42],
+  [SurfaceType.Grass]: [0.22, 0.42, 0.16],
+  [SurfaceType.FreshSnow]: [0.90, 0.93, 0.97],
+  [SurfaceType.PackedSnow]: [0.76, 0.81, 0.88],
+  [SurfaceType.Ice]: [0.62, 0.76, 0.88],
+  [SurfaceType.Concrete]: [0.38, 0.38, 0.37],
 };
 
 interface Chunk {
@@ -56,7 +58,7 @@ export class TerrainStreamer {
     private rapier: typeof RAPIER,
   ) {
     this.material = new THREE.MeshStandardMaterial({
-      vertexColors: true, roughness: 0.94, metalness: 0.0,
+      vertexColors: true, roughness: 0.94, metalness: 0.0, envMapIntensity: 0.18,
     });
     this.material.flatShading = false;
   }
@@ -185,7 +187,16 @@ diffuseColor.rgb *= 1.0 - mrdShadow * 0.42;`);
           const t = smoothStep((h - 380) / 50) * 0.7;
           r = r * (1 - t) + 0.9 * t; g = g * (1 - t) + 0.92 * t; b = b * (1 - t) + 0.95 * t;
         }
-        colors[o] = r; colors[o + 1] = g; colors[o + 2] = b;
+        // large-scale tint variation (the dataset's lawn 'shade patch' cue)
+        const tint = valueNoise2D(0x717e9f, wx * 0.004, wz * 0.004) * 0.22
+                   + valueNoise2D(0x91e4b7, wx * 0.017, wz * 0.017) * 0.08;
+        const tintMul = 1.06 - tint;
+        // vertex colors are consumed as LINEAR data — our palette values are
+        // sRGB intents, so convert (pow 2.2) or every surface renders ~2 stops
+        // too bright and washed out
+        colors[o] = Math.pow(r * tintMul, 2.2);
+        colors[o + 1] = Math.pow(g * tintMul, 2.2);
+        colors[o + 2] = Math.pow(b * tintMul, 2.2);
       }
     }
 

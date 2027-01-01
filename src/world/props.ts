@@ -219,6 +219,7 @@ export class PropsWorld {
     this.instancedTrees(trees);
     this.instancedRocks(rocks);
     this.instancedCacti(cacti);
+    this.initGrass();
     this.buildCity(rng);
     this.buildAirfields();
     this.buildLandmarks();
@@ -532,7 +533,80 @@ export class PropsWorld {
     }
   }
 
+
   /** Night mode: building windows light up (real mesh + impostors). */
+  // ---- grass micro-detail (the biggest 'alive' cue from reference scenes):
+  // instanced tufts + flowers on grass surfaces, refreshed near the player
+  private grassTufts: THREE.InstancedMesh | null = null;
+  private grassFlowers: THREE.InstancedMesh | null = null;
+  private grassSeeds: Array<{ x: number; z: number; y: number; rot: number; scale: number; flower: boolean }> = [];
+  private grassLastPos: { x: number; z: number } | null = null;
+
+  private initGrass(): void {
+    const rng = new Rng(0x9ea55e);
+    for (let i = 0; i < 9000; i++) {
+      const x = rng.range(-3600, 3600), z = rng.range(-3600, 2600);
+      const region = this.w.regionAt(x, z);
+      const biome = region?.biome ?? 'temperate';
+      if (biome !== 'temperate' && biome !== 'coast' && biome !== 'forest') continue;
+      const h = this.w.terrainHeight(x, z);
+      if (h < SEA_LEVEL + 1.5 || h > 380) continue;
+      if (isBlocked(this.w, x, z, 5)) continue;
+      const near = this.w.nearestRoad(x, z);
+      if (near && near.dist < near.road.def.width * 0.5 + 3) continue;
+      this.grassSeeds.push({
+        x, z, y: h, rot: rng.range(0, Math.PI * 2),
+        scale: rng.range(0.7, 1.5),
+        flower: rng.chance(0.14),
+      });
+    }
+    const blade = new THREE.ConeGeometry(0.5, 1.6, 4);
+    blade.translate(0, 0.8, 0);
+    const blade2 = blade.clone(); blade2.rotateY(2.1); blade2.scale(0.8, 1.1, 0.8);
+    const blade3 = blade.clone(); blade3.rotateY(4.2); blade3.scale(0.9, 0.9, 0.9);
+    const tuft = mergeGeometries([blade, blade2, blade3]);
+    const tuftMat = new THREE.MeshStandardMaterial({ color: 0x4e8a3a, roughness: 0.9 });
+    const flowerMat = new THREE.MeshStandardMaterial({ color: 0xe8c94a, roughness: 0.8 });
+    const cap = this.grassSeeds.length;
+    if (!cap) return;
+    this.grassTufts = new THREE.InstancedMesh(tuft as THREE.BufferGeometry, tuftMat, cap);
+    this.grassFlowers = new THREE.InstancedMesh(new THREE.SphereGeometry(0.18, 6, 5), flowerMat, cap);
+    this.grassTufts.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.grassFlowers.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.group.add(this.grassTufts, this.grassFlowers);
+    this.updateGrass(0, 0, true);
+  }
+
+  /** Refresh grass instances within 320m of the player (throttled by movement). */
+  updateGrass(playerX: number, playerZ: number, force = false): void {
+    const R = 320;
+    const last = this.grassLastPos;
+    if (!this.grassTufts || !this.grassFlowers) return;
+    if (!force && last && Math.hypot(playerX - last.x, playerZ - last.z) < 96) return;
+    this.grassLastPos = { x: playerX, z: playerZ };
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    let nT = 0, nF = 0;
+    for (const g of this.grassSeeds) {
+      const d2 = (g.x - playerX) * (g.x - playerX) + (g.z - playerZ) * (g.z - playerZ);
+      if (d2 > R * R) continue;
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), g.rot);
+      m.compose(new THREE.Vector3(g.x, g.y, g.z), q, new THREE.Vector3(g.scale, g.scale, g.scale));
+      if (g.flower) {
+        m.setPosition(g.x, g.y + 0.9 * g.scale, g.z);
+        this.grassFlowers.setMatrixAt(nF++, m);
+      } else {
+        this.grassTufts.setMatrixAt(nT++, m);
+      }
+      if (nT >= 6000) break;
+    }
+    this.grassTufts.count = nT;
+    this.grassFlowers.count = nF;
+    this.grassTufts.instanceMatrix.needsUpdate = true;
+    this.grassFlowers.instanceMatrix.needsUpdate = true;
+  }
+
+
   setNight(nightFactor: number): void {
     this.buildingMat.emissiveIntensity = nightFactor * 1.6;
     this.setImpostorNight(nightFactor);

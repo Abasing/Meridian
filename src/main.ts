@@ -290,6 +290,18 @@ class Game {
     this.spawnFromProfile();
 
     setSunAngle(this.rc, this.worldTimeH, this.rc.scene);
+    // shadow frustum follows the player — shadows exist everywhere, not just
+    // at the origin; PMREM environment tracks time-of-day sky
+    {
+      const sunDir = (this.rc.skyUniforms.sunPosition.value as THREE.Vector3).clone().normalize();
+      const px = this.mode === 'fly' && this.aircraft ? this.aircraft.position : this.car.position;
+      this.rc.sun.position.set(px.x + sunDir.x * 400, px.y + sunDir.y * 400 + 80, px.z + sunDir.z * 400);
+      this.rc.sun.target.position.set(px.x, px.y, px.z);
+      this.rc.sun.target.updateMatrixWorld();
+      const dayF2 = Math.max(0, Math.min(1, sunDir.y * 2.2));
+      const skyCol = 0x9db8d2, groundCol = dayF2 > 0.25 ? 0x6a6f4a : 0x2a2d38;
+      this.rc.updateEnvironment(skyCol, groundCol, sunDir);
+    }
     this.input.attach();
     this.input.onAction = (a) => {
       if (this.screen !== 'none') {
@@ -1463,6 +1475,7 @@ class Game {
     const dayF = Math.max(0, Math.min(1, Math.sin((this.worldTimeH - 6) / 24 * Math.PI * 2) * 1.25));
     this.props.setNight(1 - dayF);
     this.props.updateTreeLOD(cp2.x, cp2.z);
+    this.props.updateGrass(cp2.x, cp2.z);
     const sunDir = (this.rc.skyUniforms.sunPosition.value as THREE.Vector3).clone();
     this.water.update(frameDt, cp2.x, cp2.z, sunDir, (this.rc.scene.fog as THREE.Fog).color);
     const fwd = this.car.forwardVec();
