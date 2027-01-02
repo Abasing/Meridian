@@ -539,27 +539,9 @@ export class PropsWorld {
   // instanced tufts + flowers on grass surfaces, refreshed near the player
   private grassTufts: THREE.InstancedMesh | null = null;
   private grassFlowers: THREE.InstancedMesh | null = null;
-  private grassSeeds: Array<{ x: number; z: number; y: number; rot: number; scale: number; flower: boolean }> = [];
-  private grassLastPos: { x: number; z: number } | null = null;
+  private grassLastCell: { cx: number; cz: number } | null = null;
 
   private initGrass(): void {
-    const rng = new Rng(0x9ea55e);
-    for (let i = 0; i < 9000; i++) {
-      const x = rng.range(-3600, 3600), z = rng.range(-3600, 2600);
-      const region = this.w.regionAt(x, z);
-      const biome = region?.biome ?? 'temperate';
-      if (biome !== 'temperate' && biome !== 'coast' && biome !== 'forest') continue;
-      const h = this.w.terrainHeight(x, z);
-      if (h < SEA_LEVEL + 1.5 || h > 380) continue;
-      if (isBlocked(this.w, x, z, 5)) continue;
-      const near = this.w.nearestRoad(x, z);
-      if (near && near.dist < near.road.def.width * 0.5 + 3) continue;
-      this.grassSeeds.push({
-        x, z, y: h, rot: rng.range(0, Math.PI * 2),
-        scale: rng.range(0.7, 1.5),
-        flower: rng.chance(0.14),
-      });
-    }
     const blade = new THREE.ConeGeometry(0.5, 1.6, 4);
     blade.translate(0, 0.8, 0);
     const blade2 = blade.clone(); blade2.rotateY(2.1); blade2.scale(0.8, 1.1, 0.8);
@@ -567,45 +549,67 @@ export class PropsWorld {
     const tuft = mergeGeometries([blade, blade2, blade3]);
     const tuftMat = new THREE.MeshStandardMaterial({ color: 0x4e8a3a, roughness: 0.9 });
     const flowerMat = new THREE.MeshStandardMaterial({ color: 0xe8c94a, roughness: 0.8 });
-    const cap = this.grassSeeds.length;
-    if (!cap) return;
-    this.grassTufts = new THREE.InstancedMesh(tuft as THREE.BufferGeometry, tuftMat, cap);
-    this.grassFlowers = new THREE.InstancedMesh(new THREE.SphereGeometry(0.18, 6, 5), flowerMat, cap);
+    this.grassTufts = new THREE.InstancedMesh(tuft as THREE.BufferGeometry, tuftMat, 1400);
+    this.grassFlowers = new THREE.InstancedMesh(new THREE.SphereGeometry(0.18, 6, 5), flowerMat, 200);
     this.grassTufts.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.grassFlowers.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.grassTufts.frustumCulled = false;
+    this.grassFlowers.frustumCulled = false;
     this.group.add(this.grassTufts, this.grassFlowers);
     this.updateGrass(0, 0, true);
   }
 
-  /** Refresh grass instances within 320m of the player (throttled by movement). */
+  /**
+   * Deterministic per-cell grass scatter: for each 40m world cell within
+   * 320m of the player, hash-scatter 10 candidate tufts — no storage,
+   * infinite coverage, refreshed only when the player crosses a cell.
+   * Filters: grassy biome, above water, off roads, below treeline.
+   */
   updateGrass(playerX: number, playerZ: number, force = false): void {
-    const R = 320;
-    const last = this.grassLastPos;
     if (!this.grassTufts || !this.grassFlowers) return;
-    if (!force && last && Math.hypot(playerX - last.x, playerZ - last.z) < 96) return;
-    this.grassLastPos = { x: playerX, z: playerZ };
+    const CELL = 40;
+    const cx = Math.floor(playerX / CELL), cz = Math.floor(playerZ / CELL);
+    const last = this.grassLastCell;
+    if (!force && last && last.cx === cx && last.cz === cz) return;
+    this.grassLastCell = { cx: cx, cz: cz };
+
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
     let nT = 0, nF = 0;
-    for (const g of this.grassSeeds) {
-      const d2 = (g.x - playerX) * (g.x - playerX) + (g.z - playerZ) * (g.z - playerZ);
-      if (d2 > R * R) continue;
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), g.rot);
-      m.compose(new THREE.Vector3(g.x, g.y, g.z), q, new THREE.Vector3(g.scale, g.scale, g.scale));
-      if (g.flower) {
-        m.setPosition(g.x, g.y + 0.9 * g.scale, g.z);
-        this.grassFlowers.setMatrixAt(nF++, m);
-      } else {
-        this.grassTufts.setMatrixAt(nT++, m);
+    for (let dz = -8; dz <= 8 && nT < 1400; dz++) {
+      for (let dx = -8; dx <= 8 && nT < 1400; dx++) {
+        if (dx * dx + dz * dz > 64) continue; // within the radius disc
+        const wx = (cx + dx) * CELL, wz = (cz + dz) * CELL;
+        const rng = new Rng((BigInt(cx + dx) * 73856093n) ^ (BigInt(cz + dz) * 19349663n) ^ 0x6e776en);
+        for (let i = 0; i < 10; i++) {
+          const x = wx + rng.range(0, CELL), z = wz + rng.range(0, CELL);
+          const region = this.w.regionAt(x, z);
+          const biome = region?.biome ?? 'temperate';
+          if (biome !== 'temperate' && biome !== 'coast' && biome !== 'forest') continue;
+          const h = this.w.terrainHeight(x, z);
+          if (h < SEA_LEVEL + 1.5 || h > 380) continue;
+          const near = this.w.nearestRoad(x, z);
+          if (near && near.dist < near.road.def.width * 0.5 + 2.5) continue;
+          const scale = rng.range(0.7, 1.5);
+          const rot = rng.range(0, Math.PI * 2);
+          const flower = rng.chance(0.12);
+          q.setFromAxisAngle(up, rot);
+          if (flower && nF < 200) {
+            m.compose(new THREE.Vector3(x, h + 0.9 * scale, z), q, new THREE.Vector3(scale, scale, scale));
+            this.grassFlowers.setMatrixAt(nF++, m);
+          } else if (nT < 1400) {
+            m.compose(new THREE.Vector3(x, h, z), q, new THREE.Vector3(scale, scale, scale));
+            this.grassTufts.setMatrixAt(nT++, m);
+          }
+        }
       }
-      if (nT >= 6000) break;
     }
     this.grassTufts.count = nT;
     this.grassFlowers.count = nF;
     this.grassTufts.instanceMatrix.needsUpdate = true;
     this.grassFlowers.instanceMatrix.needsUpdate = true;
   }
-
 
   setNight(nightFactor: number): void {
     this.buildingMat.emissiveIntensity = nightFactor * 1.6;

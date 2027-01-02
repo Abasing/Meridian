@@ -97,7 +97,17 @@ Newest first. Keep concise. Push with code.
   pushes. Real-GPU perf sweep remains the only open item (SwiftShader
   here is ~10x slow-mo; benchmark HUD is the tool).
 
-## 2027-01-02 — Session 21 (career systems browser-verified E2E)
+## 2027-01-02 — Session 21b (grass density rewrite)
+
+- Global grass seed scan was far too sparse (65 tufts in the whole 320m
+  window at Greenfields). Rewrote as deterministic per-cell hash scatter:
+  each 40m world cell within 320m scatters 10 hash-positioned candidates
+  (no storage, infinite coverage, refreshed on cell crossing only).
+  VERIFIED: 1,400 tufts + 191 flowers instanced at Greenfields, ~34k tris
+  capped, one draw call each. Flowers read clearly; tufts ground the biome.
+- Career systems browser-verified E2E (earlier in session): all four new
+  screens render, purchase flows mutate the profile (winch ₡9,500, repaint
+  ₡800), zero page errors. 210/210 tests, tsc clean, build clean.
 
 - All four new career systems verified in the live browser UI (Playwright +
   SwiftShader): Championships screen (3 series with progress bars),
