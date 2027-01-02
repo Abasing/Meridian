@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "bench:physics": "tsx scripts/physics-benchmark.ts",
-    "e2e": "node scripts/e2e.mjs"
+    "e2e": "node scripts/e2e.mjs",
+    "e2e:persistence": "node scripts/e2e-persistence.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
