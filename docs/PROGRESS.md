@@ -97,6 +97,17 @@ Newest first. Keep concise. Push with code.
   pushes. Real-GPU perf sweep remains the only open item (SwiftShader
   here is ~10x slow-mo; benchmark HUD is the tool).
 
+## 2027-01-02 — Session 21 (career systems browser-verified E2E)
+
+- All four new career systems verified in the live browser UI (Playwright +
+  SwiftShader): Championships screen (3 series with progress bars),
+  Achievements screen (18 defs incl. upstream additions), Outfitter screen
+  (equipment BUY flow: ₡9,500 winch purchased, equipment.winch set), Garage
+  paint shop (10 swatches, ₡800 respray paid, mesh color refreshed).
+- Zero page errors across all screens. 210/210 tests, tsc clean.
+- Note: equipment buttons disable correctly when credits are short (fresh
+  profile ₡7,500 < winch ₡9,500 — grant funds to buy).
+
 ## 2027-01-01 — Session 19 (HF dataset quality pass rebased onto upstream 16-18)
 
 - Synced to upstream sessions 16-18 (CSM four-cascaded shadows, postprocessing
